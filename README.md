@@ -1,0 +1,42 @@
+# RexKit examples
+
+[![CI](https://github.com/ZBGC/rexkit-examples/actions/workflows/ci.yml/badge.svg)](https://github.com/ZBGC/rexkit-examples/actions/workflows/ci.yml)
+
+Custom blocks for [Superlogical Rex](https://www.superlogical.com/rex), made with [RexKit](https://github.com/ZBGC/rexkit). Install them, or read them to see how a larger block is made.
+
+| Block | What it does | Install |
+| --- | --- | --- |
+| [Chat](chat) | A chat window for Claude Code and Antigravity | `cargo install rexkit-chat && rexkit-chat install` |
+| [Review](review) | Shows what an agent changed in each turn, with comments and undo | `cargo install rexkit-review && rexkit-review install` |
+| [Usage](usage) | Usage bars for Claude Code and Antigravity | `cargo install rexkit-usage && rexkit-usage install` |
+
+After installing one, run `rex config reload`. They need Rex 1.1.0-preview.4 or later, and run on macOS, Linux, and Windows.
+
+![Asking a question in the chat block](demo/chat.gif)
+
+![Reviewing an agent's turn, commenting on a line, and undoing it](demo/review.gif)
+
+These recordings use a sample agent with a made-up answer. To record them again, run `demo/blocks.sh chat` or `demo/blocks.sh review`.
+
+## What to look at
+
+| To see how to | Read |
+| --- | --- |
+| Do slow work without Rex stopping it | `run_in_background` in [`usage/src/main.rs`](usage/src/main.rs) |
+| Run a coding agent and show its answer as it arrives | [`chat/src/answer.rs`](chat/src/answer.rs) |
+| Use a text input, a list, and the mouse | [`chat/src/main.rs`](chat/src/main.rs) |
+| Follow the status of an agent in another pane, and write to it | [`review/src/main.rs`](review/src/main.rs) |
+
+## Development
+
+Rebuild a block in a Rex pane whenever you save, or test it in a hidden copy of Rex:
+
+```bash
+cargo install rexkit-cli
+cd chat
+rexkit dev
+rexkit check
+rexkit try ctrl+o down enter
+```
+
+Please read the [AI Usage Policy](AI_POLICY.md) before opening a pull request.

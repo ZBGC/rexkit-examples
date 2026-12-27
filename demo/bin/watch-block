@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Mirrors a Rex block in this terminal: watch-block LABEL SECONDS [ROWS]
+end=$((SECONDS + $2))
+trap 'printf "\033[?25h"' EXIT
+printf '\033[?25l'
+clear
+while ((SECONDS < end)); do
+  # Erase the rest of each line, so nothing from the last frame shows through.
+  screen=$(rex capture -b "$1" --format=vt | head -"${3:-9}" | tr -d '\r' | sed $'s/$/\033[K/')
+  printf '\033[H%s\033[0m\033[J' "$screen"
+  sleep 0.2
+done

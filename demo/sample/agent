@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Stands in for a coding agent in the recordings: one turn that edits two files.
+status() { printf '\033]7501;state=%s:app=claude-code\033\\' "$1"; }
+status idle
+sleep 3
+status working
+sleep 2
+cat >src/limiter.rs <<'RS'
+pub fn allow(&self) -> bool {
+    self.count.fetch_add(1, SeqCst) < self.limit
+}
+RS
+printf '#[test]\nfn fifty_at_once() {}\n' >tests.rs
+sleep 1
+status done
+cat
