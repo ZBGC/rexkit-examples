@@ -4,6 +4,7 @@
 // `pub` alone fails another lint, `unreachable_pub`.
 #![allow(clippy::redundant_pub_crate)]
 
+use rexkit_agents::{Access, Agent, Model};
 use rexkit_block::process::home_dir;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
@@ -23,53 +24,6 @@ pub(crate) fn now_ms() -> u64 {
         })
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum Agent {
-    #[default]
-    Claude,
-    Antigravity,
-}
-
-impl Agent {
-    pub(crate) const fn name(self) -> &'static str {
-        match self {
-            Self::Claude => "Claude",
-            Self::Antigravity => "Antigravity",
-        }
-    }
-
-    pub(crate) const fn next(self) -> Self {
-        match self {
-            Self::Claude => Self::Antigravity,
-            Self::Antigravity => Self::Claude,
-        }
-    }
-}
-
-/// What the agent may do. It can't ask for permission from a chat, so there is no mode that would.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum Access {
-    #[default]
-    Read,
-    Edit,
-}
-
-impl Access {
-    pub(crate) const fn name(self) -> &'static str {
-        match self {
-            Self::Read => "Read only",
-            Self::Edit => "Can edit files",
-        }
-    }
-
-    pub(crate) const fn next(self) -> Self {
-        match self {
-            Self::Read => Self::Edit,
-            Self::Edit => Self::Read,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Message {
     pub(crate) user: bool,
@@ -79,14 +33,6 @@ pub(crate) struct Message {
     pub(crate) seconds: u64,
     #[serde(default)]
     pub(crate) failed: bool,
-}
-
-/// A model that an agent can use.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Model {
-    /// What the agent's `--model` takes.
-    pub(crate) id: String,
-    pub(crate) name: String,
 }
 
 /// The last choices, which new chats start with.
@@ -114,8 +60,8 @@ impl Choices {
     /// The model last chosen for an agent, or `None` for its own default.
     pub(crate) const fn model(&mut self, agent: Agent) -> &mut Option<Model> {
         match agent {
-            Agent::Claude => &mut self.claude,
             Agent::Antigravity => &mut self.antigravity,
+            _ => &mut self.claude,
         }
     }
 }
@@ -221,4 +167,20 @@ pub(crate) fn ids() -> Vec<String> {
         .collect();
     ids.sort_unstable_by(|a, b| b.cmp(a));
     ids
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chats_from_before_0_2_1_still_open() {
+        let old =
+            r#"{"agent":"Antigravity","access":"Edit","dir":"/x","session":"s","messages":[]}"#;
+        let chat: Chat = serde_json::from_str(old).unwrap();
+        assert_eq!(
+            (chat.agent, chat.access),
+            (Agent::Antigravity, Access::Edit)
+        );
+    }
 }

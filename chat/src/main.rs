@@ -10,16 +10,20 @@ mod models;
 mod store;
 mod text;
 
+use rexkit_agents::{Access, Agent, Model};
 use rexkit_block::{
     process::{home_dir, run_in_background},
     widgets::{rounded_box, truncate, width, List, TextInput},
-    BlockLuaOptions, BlockMethodSpec, BlockSpec, Frame, KeyEvent, MouseEvent, MouseKind, RexBlock,
-    Span, Style,
+    BlockLuaOptions, BlockMethodSpec, BlockSpec, Frame, KeyEvent, Message as BlockMessage,
+    MouseEvent, MouseKind, RexBlock, Span, Style,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, env, error::Error, fs, io, path::PathBuf, time::Duration};
-use store::{ids, now_ms, read, write, Chat, Choices, Files, Live, Message, Model};
+use std::{
+    collections::BTreeMap, env, error::Error, fmt::Write as _, fs, io, path::PathBuf,
+    time::Duration,
+};
+use store::{ids, now_ms, read, write, Chat, Choices, Files, Live, Message};
 
 const BLUE: &str = "#7aa2f7";
 const RED: &str = "#e0605a";
@@ -45,6 +49,9 @@ struct Window {
     notice: String,
     /// The open list of models.
     picker: Option<List>,
+    /// Whether nothing has been saved yet, so that the options still apply.
+    #[serde(skip)]
+    fresh: bool,
     #[serde(skip)]
     size: (u16, u16),
 }
@@ -220,7 +227,10 @@ impl Window {
             return Ok(());
         }
         let mut choices = Choices::load();
-        choices.agent = self.draft.agent.next();
+        choices.agent = match self.draft.agent {
+            Agent::Claude => Agent::Antigravity,
+            _ => Agent::Claude,
+        };
         self.draft.agent = choices.agent;
         self.draft.model.clone_from(choices.model(choices.agent));
         choices.save()
@@ -440,7 +450,7 @@ impl Window {
         let area = layout.input;
         let y = area.y + area.height;
         let model = model_label(chat, area.cells() * 3 / 5);
-        let left = format!("{} · {}", chat.access.name(), folder(chat));
+        let left = format!("{} · {}", access_name(chat.access), folder(chat));
         let room = area.cells().saturating_sub(width(&model) + 2);
         let left = truncate(&left, room);
         frame.print_styled(area.x + 1, y, &left, dim.clone());
@@ -472,6 +482,31 @@ fn model_label(chat: &Chat, cells: usize) -> String {
 
 fn model_x(area: Area, label: &str) -> u16 {
     (area.x + area.width).saturating_sub(1 + u16::try_from(width(label)).unwrap_or(0))
+}
+
+const fn access_name(access: Access) -> &'static str {
+    match access {
+        Access::Edit => "Can edit files",
+        _ => "Read only",
+    }
+}
+
+/// Text for the input about a line that the user picked in another block.
+fn quote(selection: &Value, chat: &Chat) -> String {
+    let text = |key: &str| selection[key].as_str().unwrap_or_default();
+    let mut place = PathBuf::from(text("path"));
+    // The agent finds the file by itself only in the chat's folder.
+    if !text("path").is_empty() && chat.dir.as_os_str() != text("directory") {
+        place = PathBuf::from(text("directory")).join(place);
+    }
+    let mut quote = place.display().to_string();
+    if let Some(line) = selection["line"].as_u64() {
+        let _ = write!(quote, ":{line}");
+    }
+    for line in text("text").lines() {
+        let _ = write!(quote, "\n> {line}");
+    }
+    format!("{}\n{}", quote.trim_start(), text("note"))
 }
 
 fn folder(chat: &Chat) -> String {
@@ -548,7 +583,10 @@ impl RexBlock for Window {
         let saved = state.and_then(|state| serde_json::from_value(state).ok());
         *self = saved.unwrap_or_else(|| {
             let mut choices = Choices::load();
-            let mut window = Self::default();
+            let mut window = Self {
+                fresh: true,
+                ..Self::default()
+            };
             window.draft.agent = choices.agent;
             window.draft.model.clone_from(choices.model(choices.agent));
             window
@@ -564,6 +602,22 @@ impl RexBlock for Window {
                 self.draft.dir = home.unwrap_or_else(|| PathBuf::from(dir));
             }
         }
+        if self.fresh && options["selection"].is_object() {
+            let quote = quote(&options["selection"], &self.draft);
+            self.input.set(quote);
+        }
+    }
+
+    /// Puts a line from another block in the input. The user decides whether to send it.
+    fn on_message(&mut self, message: &BlockMessage) {
+        if message.topic != "selection" {
+            return;
+        }
+        if !self.input.is_empty() {
+            self.input.insert("\n");
+        }
+        let quote = quote(&message.data, &self.chat());
+        self.input.insert(&quote);
     }
 
     fn on_resize(&mut self, width: u16, height: u16) {
@@ -594,7 +648,12 @@ impl RexBlock for Window {
                 self.open_picker();
                 Ok(())
             }
-            ("r", true) => self.change(|chat| chat.access = chat.access.next()),
+            ("r", true) => self.change(|chat| {
+                chat.access = match chat.access {
+                    Access::Read => Access::Edit,
+                    _ => Access::Read,
+                };
+            }),
             ("Up", true) => {
                 self.go(-1);
                 Ok(())
@@ -733,7 +792,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             return answer::run(id);
         }
     }
-    let options = BlockLuaOptions::default().tick_interval(Duration::from_millis(500));
+    let options = BlockLuaOptions::default()
+        .tick_interval(Duration::from_millis(500))
+        .receive_messages();
     Ok(rexkit_block::run(Window::default(), &options)?)
 }
 
@@ -771,6 +832,24 @@ mod tests {
                 assert!(indent + size <= cells, "{row:?} in {cells}");
             }
         }
+    }
+
+    #[test]
+    fn a_line_from_another_block_waits_in_the_input() {
+        let line = json!({ "directory": "/src/app", "path": "a.rs", "line": 3, "text": "two", "note": "why?" });
+        let mut window = Window::default();
+        window.draft.dir = "/src/app".into();
+        let message = json!({ "topic": "selection", "data": line });
+        window.on_message(&serde_json::from_value(message).unwrap());
+        assert_eq!(window.input.text(), "a.rs:3\n> two\nwhy?");
+        assert!(window.id.is_none(), "nothing was sent");
+
+        let mut opened = Window {
+            fresh: true,
+            ..Window::default()
+        };
+        opened.on_options(json!({ "dir": "/src/app", "selection": line }));
+        assert_eq!(opened.input.text(), "a.rs:3\n> two\nwhy?");
     }
 
     #[test]

@@ -23,6 +23,7 @@ rex block new dev.rexkit.review.turns '{"dir":"~/src/app"}'
 | `n` `p` | Next or previous file |
 | `c` | Comment on the selected line |
 | `x` | Delete the comment |
+| `a` | Ask [Chat](https://github.com/ZBGC/rexkit-examples/tree/main/chat) about the line. It opens a chat if there is none, and you decide when to send |
 | `s` | Send all comments to the agent, as one message |
 | `u`, then `y` | Undo the turn. `u` again brings it back |
 

@@ -3,8 +3,10 @@
 //! The numbers come from each tool's own command, `claude -p /usage` and `agy usage --json`.
 //! Neither one calls a model or uses tokens.
 
-mod source;
+mod report;
 
+use report::{collect, Report};
+use rexkit_agents::Limit;
 use rexkit_block::{
     process::{home_dir, run_in_background},
     widgets::bar,
@@ -12,7 +14,6 @@ use rexkit_block::{
     Style,
 };
 use serde_json::{json, Value};
-use source::{Limit, Report};
 use std::{
     collections::BTreeMap,
     env,
@@ -194,7 +195,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if env::args().nth(1).as_deref() == Some("refresh") {
         let report = Report {
             updated_at: now(),
-            groups: source::collect(now()),
+            groups: collect(),
         };
         let partial = cache("report.json.new");
         fs::create_dir_all(cache(""))?;
@@ -208,16 +209,14 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_limit_that_has_reset_is_empty() {
-        let limit = Limit {
-            name: "week".to_owned(),
-            used_percent: Some(94),
-            resets_at: Some(100),
-        };
+        let limit = json!({ "name": "week", "used_percent": 94, "resets_at": 100 });
+        let limit: Limit = serde_json::from_value(limit).expect("a limit");
         assert_eq!(limit_spans(&limit, 60, 50)[3].text, "  94%");
         assert_eq!(limit_spans(&limit, 60, 100)[3].text, "   0%");
     }

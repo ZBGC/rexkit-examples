@@ -1,3 +1,4 @@
 # Until RexKit 0.2.1 is on crates.io.
 [patch.crates-io]
 rexkit-block = { git = "https://github.com/ZBGC/rexkit", branch = "agent-tools" }
+rexkit-agents = { git = "https://github.com/ZBGC/rexkit", branch = "agent-tools" }

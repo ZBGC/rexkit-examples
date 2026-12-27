@@ -4,12 +4,12 @@
 //! comments on its lines can be sent to the agent together.
 
 mod diff;
-mod git;
 
 use diff::Row;
-use git::{now_ms, Repo, Turn};
+use rexkit_agents::{work, Follower, Repo, Turn};
 use rexkit_block::{
-    process::{home_dir, run_in_background},
+    process::home_dir,
+    task,
     widgets::{truncate, width, List, TextInput},
     AgentStatus, BlockLuaOptions, BlockMethodSpec, BlockSpec, Frame, KeyEvent, MouseEvent,
     MouseKind, RexBlock, RexCall, Span, Style,
@@ -18,11 +18,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
-    env,
     error::Error,
     fmt::Write as _,
-    path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 /// The diff starts on this row, below the title and a blank line.
@@ -31,6 +29,8 @@ const GREEN: &str = "#6fc28b";
 const RED: &str = "#e0605a";
 const AMBER: &str = "#e0a050";
 const BLUE: &str = "#7aa2f7";
+/// The chat block, which takes questions about a line.
+const CHAT: &str = "dev.rexkit.chat.window";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Comment {
@@ -41,15 +41,6 @@ struct Comment {
     line: usize,
     code: String,
     text: String,
-}
-
-/// The agent that the block follows.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Agent {
-    session_id: String,
-    block_id: String,
-    app: String,
-    state: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,12 +54,8 @@ enum Mode {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Review {
-    /// Directory from the block's options. Without one, the agent's own directory is used.
-    dir: Option<PathBuf>,
-    repo: Option<Repo>,
-    agent: Option<Agent>,
-    /// The running turn, if any.
-    running: Option<u64>,
+    /// Saves the agent's turns.
+    follower: Follower,
     /// The turn on screen. Without one, the latest is.
     shown: Option<u64>,
     list: List,
@@ -77,6 +64,8 @@ struct Review {
     notice: String,
     /// Send the comments once the agent can take them.
     sending: bool,
+    /// What was last sent to the chat, in case no chat is open.
+    asked: Value,
     page: usize,
     #[serde(skip)]
     calls: Vec<RexCall>,
@@ -97,82 +86,18 @@ impl View {
 
 impl Review {
     fn view(&self) -> View {
-        let turns = self
-            .repo
-            .as_ref()
-            .and_then(|repo| repo.turns().ok())
-            .unwrap_or_default();
+        let repo = self.follower.repo();
+        let turns = repo.and_then(|repo| repo.turns().ok()).unwrap_or_default();
         let at = self
             .shown
             .and_then(|id| turns.iter().position(|turn| turn.id == id))
             .unwrap_or_else(|| turns.len().saturating_sub(1));
         let rows = turns
             .get(at)
-            .and_then(|turn| {
-                let after = turn.after.as_ref()?;
-                self.repo.as_ref()?.diff(&turn.before, after).ok()
-            })
+            .and_then(|turn| repo?.diff(turn).ok())
             .map(|text| diff::parse(&text))
             .unwrap_or_default();
         View { turns, at, rows }
-    }
-
-    fn follow(&mut self, agents: &[AgentStatus]) {
-        let current = self
-            .agent
-            .as_ref()
-            .and_then(|agent| agents.iter().find(|other| other.block_id == agent.block_id));
-        // Stay with the same agent while it is there. Otherwise prefer one that is working.
-        let candidates = || {
-            agents.iter().filter(|agent| {
-                self.dir.is_some() || agent.directory.as_deref().and_then(Repo::find).is_some()
-            })
-        };
-        let next = current
-            .or_else(|| candidates().find(|agent| agent.state == "working"))
-            .or_else(|| candidates().next());
-        let dir = self.dir.as_deref().map(Path::to_owned);
-        let dir = dir.or_else(|| next.and_then(|agent| agent.directory.clone()));
-        if self.repo.as_ref().map(Repo::root) != dir.as_deref() {
-            if let Some(repo) = dir.as_deref().and_then(Repo::find) {
-                self.repo = Some(repo);
-            }
-        }
-        self.agent = next.map(|agent| Agent {
-            session_id: agent.session_id.clone(),
-            block_id: agent.block_id.clone(),
-            app: agent.app.clone().unwrap_or_else(|| "agent".to_owned()),
-            state: agent.state.clone(),
-        });
-    }
-
-    /// Saves the files when the agent starts working and when it stops. An agent that waits for
-    /// permission is still in its turn.
-    fn checkpoint(&mut self) {
-        let Some(repo) = self.repo.as_ref().map(Repo::root) else {
-            return;
-        };
-        let root = repo.to_string_lossy().into_owned();
-        let state = self.agent.as_ref().map(|agent| agent.state.as_str());
-        match (self.running, state) {
-            (None, Some("working")) => {
-                let id = now_ms();
-                let app = self.agent.as_ref().map_or("agent", |agent| &agent.app);
-                let args = ["checkpoint", "begin", &root, &id.to_string(), app];
-                match run_in_background(&args) {
-                    Ok(_) => self.running = Some(id),
-                    Err(err) => self.notice = err.to_string(),
-                }
-            }
-            (Some(id), state) if !matches!(state, Some("working" | "blocked")) => {
-                if let Err(err) = run_in_background(&["checkpoint", "end", &root, &id.to_string()])
-                {
-                    self.notice = err.to_string();
-                }
-                self.running = None;
-            }
-            _ => {}
-        }
     }
 
     fn message(&self) -> String {
@@ -198,23 +123,20 @@ impl Review {
             self.sending = false;
             return;
         }
-        let Some(agent) = &self.agent else {
+        let Some(agent) = self.follower.agent() else {
             "No agent to send to".clone_into(&mut self.notice);
             self.sending = false;
             return;
         };
+        let app = agent.app.as_deref().unwrap_or("agent");
         if !matches!(agent.state.as_str(), "idle" | "done") {
-            self.notice = format!("Sending when {} is done", agent.app);
+            self.notice = format!("Sending when {app} is done");
             return;
         }
         let text = self.message();
         self.calls
             .push(RexCall::submit(&agent.session_id, &agent.block_id, &text));
-        self.notice = format!(
-            "Sent {} to {}",
-            count(self.comments.len(), "comment"),
-            agent.app
-        );
+        self.notice = format!("Sent {} to {app}", count(self.comments.len(), "comment"));
         self.comments.clear();
         self.sending = false;
     }
@@ -236,6 +158,47 @@ impl Review {
             code,
             text: String::new(),
         })
+    }
+
+    /// Puts the selected line, and its comment, in the input of the open chat.
+    fn ask(&mut self, view: &View) {
+        let (Some(repo), Some(line)) = (self.follower.repo(), self.target(view)) else {
+            "Select a line to ask about".clone_into(&mut self.notice);
+            return;
+        };
+        let note = self
+            .comment_at(line.turn, line.row)
+            .map_or("", |at| &self.comments[at].text);
+        self.asked = json!({
+            "directory": repo.root(),
+            "path": line.path,
+            "line": line.line,
+            "text": line.code,
+            "note": note,
+        });
+        self.calls
+            .push(RexCall::message(Some(CHAT), "selection", &self.asked));
+        "Added to the chat".clone_into(&mut self.notice);
+    }
+
+    /// Opens a chat beside this block, with the line that no chat was there to take.
+    fn open_chat(&mut self) {
+        let Some(agent) = self.follower.agent() else {
+            "Open a chat first".clone_into(&mut self.notice);
+            return;
+        };
+        let options = json!({ "dir": self.asked["directory"], "selection": self.asked });
+        self.calls.push(RexCall::new(
+            "session.new_split",
+            json!({
+                "session_id": agent.session_id,
+                "direction": "horizontal",
+                "side": "after",
+                "focus": true,
+                "layout": { "block": { "flavor": CHAT, "label": "chat", "options": options } },
+            }),
+        ));
+        "Opened a chat".clone_into(&mut self.notice);
     }
 
     fn go(&mut self, view: &View, step: isize) {
@@ -295,6 +258,7 @@ impl Review {
                     self.comments.remove(at);
                 }
             }
+            "a" => self.ask(&view),
             "s" if self.comments.is_empty() => "No comments yet".clone_into(&mut self.notice),
             "s" => {
                 self.sending = true;
@@ -331,11 +295,11 @@ impl Review {
 
     fn undo(&mut self) {
         let busy = self
-            .agent
-            .as_ref()
+            .follower
+            .agent()
             .is_some_and(|agent| matches!(agent.state.as_str(), "working" | "blocked"));
         let view = self.view();
-        self.notice = match (&self.repo, view.turn()) {
+        self.notice = match (self.follower.repo(), view.turn()) {
             _ if busy => "Not while the agent is working".to_owned(),
             (Some(repo), Some(turn)) => match repo.undo(turn) {
                 Ok(files) => {
@@ -351,7 +315,7 @@ impl Review {
 
     fn header(&self, view: &View) -> Vec<Span> {
         let dim = Style::plain().dim();
-        let Some(repo) = &self.repo else {
+        let Some(repo) = self.follower.repo() else {
             return vec![Span::styled("Review", Style::plain().bold())];
         };
         let mut spans = vec![Span::styled(repo.name(), Style::plain().bold())];
@@ -424,13 +388,20 @@ impl Review {
     }
 
     fn empty_text(&self, view: &View) -> &'static str {
-        match (&self.repo, &self.agent) {
+        match (self.follower.repo(), self.follower.agent()) {
             (None, None) => "Waiting for a coding agent in a Git repository",
             (None, Some(_)) => "The agent isn't in a Git repository",
             _ if view.turn().is_some() => "Working…",
             _ => "Changes show up here after the agent's next turn",
         }
     }
+}
+
+fn now_ms() -> u64 {
+    let time = SystemTime::now().duration_since(UNIX_EPOCH);
+    time.map_or(0, |time| {
+        u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+    })
 }
 
 fn count(n: usize, noun: &str) -> String {
@@ -475,13 +446,14 @@ impl RexBlock for Review {
     }
 
     fn on_options(&mut self, options: Value) {
-        self.dir = options["dir"].as_str().map(|dir| {
+        let dir = options["dir"].as_str().map(|dir| {
             let home = dir
                 .strip_prefix("~/")
                 .and_then(|rest| Some(home_dir()?.join(rest)));
             let dir = home.unwrap_or_else(|| dir.into());
             Repo::find(&dir).map_or(dir, |repo| repo.root().to_owned())
         });
+        self.follower.set_directory(dir);
     }
 
     fn save_state(&self) -> Option<Value> {
@@ -492,13 +464,21 @@ impl RexBlock for Review {
         std::mem::take(&mut self.calls)
     }
 
-    fn on_call_failed(&mut self, _method: &str, error: &str) {
-        self.notice = format!("Couldn't send: {error}");
+    fn on_call_failed(&mut self, method: &str, error: &str) {
+        match method {
+            RexCall::MESSAGE => self.open_chat(),
+            "session.new_split" => {
+                "Couldn't open a chat. Is rexkit-chat installed?".clone_into(&mut self.notice);
+            }
+            _ => self.notice = format!("Couldn't send: {error}"),
+        }
     }
 
     fn on_agents(&mut self, agents: &[AgentStatus]) {
-        self.follow(agents);
-        self.checkpoint();
+        self.follower.update(agents);
+        if let Some(error) = self.follower.take_error() {
+            self.notice = error;
+        }
         self.send();
     }
 
@@ -552,8 +532,8 @@ impl RexBlock for Review {
         if name != "turns" {
             return Err(format!("unknown method: {name}"));
         }
-        let repo = self.repo.as_ref().ok_or("no repository")?;
-        let turns = repo.turns()?;
+        let repo = self.follower.repo().ok_or("no repository")?;
+        let turns = repo.turns().map_err(|err| err.to_string())?;
         let turns = turns.iter().map(|turn| {
             json!({ "id": turn.id, "app": turn.app, "before": turn.before, "after": turn.after })
         });
@@ -602,7 +582,7 @@ impl RexBlock for Review {
                     0 => String::new(),
                     n => format!(" · s send {}", count(n, "comment")),
                 };
-                let keys = format!("[ ] turn · n p file · c comment{send} · u undo");
+                let keys = format!("[ ] turn · n p file · c comment{send} · a ask chat · u undo");
                 frame.print_styled(2, bottom, truncate(&keys, cells.saturating_sub(3)), dim);
             }
         }
@@ -610,16 +590,10 @@ impl RexBlock for Review {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let args: Vec<String> = env::args().skip(1).collect();
-    let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    if let ["checkpoint", action, root, id, rest @ ..] = &words[..] {
-        let repo = Repo::find(Path::new(root)).ok_or("not a Git repository")?;
-        let id = id.parse()?;
-        if *action == "begin" {
-            repo.begin(id, rest.first().copied().unwrap_or("agent"))?;
-        } else {
-            repo.end(id)?;
-        }
+    // Turns are saved in the background.
+    if task::serve(|name, input, _| {
+        work(name, &input).unwrap_or_else(|| Err(format!("unknown work: {name}")))
+    }) {
         return Ok(());
     }
     let options = BlockLuaOptions::default()
@@ -631,7 +605,53 @@ fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use git::tests::TempRepo;
+    use std::{
+        fs,
+        path::PathBuf,
+        process::Command,
+        sync::atomic::{AtomicU32, Ordering},
+    };
+
+    /// A new repository in a temporary directory, removed when dropped.
+    struct TempRepo(Repo);
+
+    impl TempRepo {
+        /// With a turn that changes `a.rs` from "one" to "two".
+        fn with_turn() -> Self {
+            static COUNT: AtomicU32 = AtomicU32::new(0);
+            let n = COUNT.fetch_add(1, Ordering::Relaxed);
+            let dir =
+                std::env::temp_dir().join(format!("rexkit-review-{}-{n}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            for args in [
+                &["init", "-q"][..],
+                &["config", "core.autocrlf", "false"][..],
+            ] {
+                let git = Command::new("git").arg("-C").arg(&dir).args(args).status();
+                assert!(git.unwrap().success());
+            }
+            let repo = Self(Repo::find(&dir).unwrap());
+            fs::write(repo.file(), "one\n").unwrap();
+            repo.0.begin(1, "claude-code", "block:1").unwrap();
+            fs::write(repo.file(), "two\n").unwrap();
+            repo.0.end(1, "block:1", true).unwrap().unwrap();
+            repo
+        }
+
+        fn file(&self) -> PathBuf {
+            self.0.root().join("a.rs")
+        }
+
+        fn text(&self) -> String {
+            fs::read_to_string(self.file()).unwrap()
+        }
+    }
+
+    impl Drop for TempRepo {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(self.0.root());
+        }
+    }
 
     fn press(review: &mut Review, keys: &[&str]) {
         for key in keys {
@@ -655,30 +675,25 @@ mod tests {
     }
 
     fn review(repo: &TempRepo) -> Review {
-        let mut review = Review {
-            dir: Some(repo.0.root().to_owned()),
-            repo: Some(repo.0.clone()),
-            ..Review::default()
-        };
+        let mut review = Review::default();
+        review.on_options(json!({ "dir": repo.0.root() }));
         review.on_resize(80, 24);
+        review.on_agents(&[agent("idle")]);
         review
     }
 
     #[test]
     fn comments_wait_until_the_agent_is_at_its_prompt() {
-        let repo = TempRepo::new();
-        repo.write("a.rs", "one\n");
-        repo.turn(1, || repo.write("a.rs", "two\n"));
+        let repo = TempRepo::with_turn();
         let mut review = review(&repo);
-        review.follow(&[agent("blocked")]);
+        review.on_agents(&[agent("blocked")]);
         // The file, its hunk, "-one", "+two".
         press(
             &mut review,
             &["Down", "Down", "Down", "c", "w", "h", "y", "Enter", "s"],
         );
         assert_eq!(review.take_calls(), []);
-        review.follow(&[agent("done")]);
-        review.send();
+        review.on_agents(&[agent("done")]);
         let calls = review.take_calls();
         assert_eq!(calls.len(), 1);
         let text = calls[0].params["args"]["parts"][0]["paste"]
@@ -690,17 +705,31 @@ mod tests {
 
     #[test]
     fn undo_needs_a_yes_and_an_agent_at_rest() {
-        let repo = TempRepo::new();
-        repo.write("a.rs", "one\n");
-        repo.turn(1, || repo.write("a.rs", "two\n"));
+        let repo = TempRepo::with_turn();
         let mut review = review(&repo);
         press(&mut review, &["u", "n"]);
-        assert_eq!(repo.read("a.rs").unwrap(), "two\n");
-        review.follow(&[agent("working")]);
+        assert_eq!(repo.text(), "two\n");
+        review.on_agents(&[agent("blocked")]);
         press(&mut review, &["u", "y"]);
-        assert_eq!(repo.read("a.rs").unwrap(), "two\n");
-        review.follow(&[agent("done")]);
+        assert_eq!(repo.text(), "two\n");
+        review.on_agents(&[agent("done")]);
         press(&mut review, &["u", "y"]);
-        assert_eq!(repo.read("a.rs").unwrap(), "one\n");
+        assert_eq!(repo.text(), "one\n");
+    }
+
+    #[test]
+    fn a_line_goes_to_the_chat_or_opens_one() {
+        let repo = TempRepo::with_turn();
+        let mut review = review(&repo);
+        press(&mut review, &["Down", "Down", "Down", "a"]);
+        let calls = review.take_calls();
+        assert_eq!(calls[0].method, RexCall::MESSAGE);
+        assert_eq!(calls[0].params["to"], CHAT);
+        review.on_call_failed(RexCall::MESSAGE, "no block took the message");
+        let calls = review.take_calls();
+        assert_eq!(calls[0].method, "session.new_split");
+        let options = &calls[0].params["layout"]["block"]["options"];
+        assert_eq!(options["selection"]["path"], "a.rs");
+        assert_eq!(options["selection"]["text"], "two");
     }
 }
