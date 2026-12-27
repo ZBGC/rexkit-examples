@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Mirrors Rex blocks above each other: watch-blocks SECONDS LABEL ROWS [LABEL ROWS]...
+end=$((SECONDS + $1))
+shift
+trap 'printf "\033[?25h"' EXIT
+printf '\033[?25l'
+clear
+rule=$(printf '─%.0s' {1..80})
+while ((SECONDS < end)); do
+  screen=
+  for ((i = 1; i < $#; i += 2)); do
+    label=${!i} next=$((i + 1))
+    rows=${!next}
+    part=$(rex capture -b "$label" --format=vt | tr -d '\r' | head -"$rows")
+    screen+=$'\033[2m'"$rule"$'\033[0m\n'"$part"$'\n'
+    # Command substitution drops blank rows at the end.
+    for ((r = $(wc -l <<<"$part"); r < rows; r++)); do screen+=$'\n'; done
+  done
+  # Erase the rest of each line, so nothing from the last frame shows through.
+  printf '\033[H%s\033[0m\033[J' "$(printf '%s' "$screen" | sed $'s/$/\033[K/')"
+  sleep 0.2
+done

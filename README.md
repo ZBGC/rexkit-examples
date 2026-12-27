@@ -16,14 +16,21 @@ After installing one, run `rex config reload`. They need Rex 1.1.0-preview.4 or 
 
 ![Reviewing an agent's turn, commenting on a line, and undoing it](demo/review.gif)
 
-These recordings use a sample agent with a made-up answer. To record them again, run `demo/blocks.sh chat` or `demo/blocks.sh review`.
+Review and Chat work together: press `a` on a line in Review, and it waits in Chat's input for your question.
+
+![Commenting on a line in Review, sending it to Chat, and getting an answer](demo/together.gif)
+
+These recordings use a sample agent with a made-up answer. To record them again, run `demo/blocks.sh` with `chat`, `review` or `together`.
 
 ## What to look at
 
 | To see how to | Read |
 | --- | --- |
 | Do slow work without Rex stopping it | `run_in_background` in [`usage/src/main.rs`](usage/src/main.rs) |
-| Run a coding agent and show its answer as it arrives | [`chat/src/answer.rs`](chat/src/answer.rs) |
+| Read the limits of an agent's plan | [`usage/src/report.rs`](usage/src/report.rs) |
+| Ask a coding agent, and show its answer as it arrives | [`chat/src/answer.rs`](chat/src/answer.rs) |
+| Get what an agent changed in each turn | `Follower` in [`review/src/main.rs`](review/src/main.rs) |
+| Send something to another block, and take it there | `ask` in [`review/src/main.rs`](review/src/main.rs), and `on_message` in [`chat/src/main.rs`](chat/src/main.rs) |
 | Use a text input, a list, and the mouse | [`chat/src/main.rs`](chat/src/main.rs) |
 | Follow the status of an agent in another pane, and write to it | [`review/src/main.rs`](review/src/main.rs) |
 

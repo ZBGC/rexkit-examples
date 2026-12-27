@@ -24,6 +24,8 @@ rex block new dev.rexkit.chat.window '{"dir":"~/src/app"}'
 | `ctrl+up` `ctrl+down` | Previous or next chat |
 | `pageup` `pagedown` | Scroll |
 
+Another block can put a line of code in the input, as [Review](https://github.com/ZBGC/rexkit-examples/tree/main/review) does with `a`. Nothing is sent until you press `enter`.
+
 The list of chats shows in panes at least 76 columns wide.
 
 - It runs your own `claude` or `agy` command, with your sign-in, and each message counts toward your plan's limits.
