@@ -18,7 +18,9 @@ After installing one, run `rex config reload`. They need Rex 1.1.0-preview.4 or 
 
 Review and Chat work together: press `a` on a line in Review, and it waits in Chat's input for your question.
 
-These recordings use a sample agent with a made-up answer. To record them again, run `demo/blocks.sh chat` or `demo/blocks.sh review`.
+![Commenting on a line in Review, sending it to Chat, and getting an answer](demo/together.gif)
+
+These recordings use a sample agent with a made-up answer. To record them again, run `demo/blocks.sh` with `chat`, `review` or `together`.
 
 ## What to look at
 

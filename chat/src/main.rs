@@ -20,7 +20,12 @@ use rexkit_block::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap, env, error::Error, fmt::Write as _, fs, io, path::PathBuf,
+    collections::BTreeMap,
+    env,
+    error::Error,
+    fmt::Write as _,
+    fs, io,
+    path::{Path, PathBuf},
     time::Duration,
 };
 use store::{ids, now_ms, read, write, Chat, Choices, Files, Live, Message};
@@ -494,11 +499,13 @@ const fn access_name(access: Access) -> &'static str {
 /// Text for the input about a line that the user picked in another block.
 fn quote(selection: &Value, chat: &Chat) -> String {
     let text = |key: &str| selection[key].as_str().unwrap_or_default();
-    let mut place = PathBuf::from(text("path"));
-    // The agent finds the file by itself only in the chat's folder.
-    if !text("path").is_empty() && chat.dir.as_os_str() != text("directory") {
-        place = PathBuf::from(text("directory")).join(place);
-    }
+    // From the chat's folder, where the agent works. The two may name one folder in different ways.
+    let real = |dir: &Path| dir.canonicalize().unwrap_or_else(|_| dir.to_owned());
+    let full = Path::new(text("directory")).join(text("path"));
+    let place = real(Path::new(text("directory")))
+        .join(text("path"))
+        .strip_prefix(real(&chat.dir))
+        .map_or(full, Path::to_owned);
     let mut quote = place.display().to_string();
     if let Some(line) = selection["line"].as_u64() {
         let _ = write!(quote, ":{line}");
@@ -843,6 +850,14 @@ mod tests {
         window.on_message(&serde_json::from_value(message).unwrap());
         assert_eq!(window.input.text(), "a.rs:3\n> two\nwhy?");
         assert!(window.id.is_none(), "nothing was sent");
+
+        // The agent can't find a file outside its folder without the whole path.
+        let chat = Chat {
+            dir: "/src/other".into(),
+            ..Chat::default()
+        };
+        let place = Path::new("/src/app").join("a.rs");
+        assert!(quote(&line, &chat).starts_with(&place.display().to_string()));
 
         let mut opened = Window {
             fresh: true,
