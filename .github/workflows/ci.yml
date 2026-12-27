@@ -74,7 +74,7 @@ jobs:
         run: |
           curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh -s -- --channel preview --tarball
           rex version
-      - run: cargo install --git https://github.com/ZBGC/rexkit --branch agent-tools rexkit-cli
+      - run: cargo install rexkit-cli
       - name: Check each block in Rex
         shell: bash
         run: |
