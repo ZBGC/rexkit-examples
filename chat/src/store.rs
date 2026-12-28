@@ -4,7 +4,7 @@
 // `pub` alone fails another lint, `unreachable_pub`.
 #![allow(clippy::redundant_pub_crate)]
 
-use rexkit_agents::{Access, Agent, Model};
+use rexkit_agents::{Access, Agent, Model, Step, StepState};
 use rexkit_block::process::home_dir;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
@@ -33,6 +33,9 @@ pub(crate) struct Message {
     pub(crate) seconds: u64,
     #[serde(default)]
     pub(crate) failed: bool,
+    /// What the agent did on the way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) steps: Vec<Step>,
 }
 
 /// The last choices, which new chats start with.
@@ -41,6 +44,7 @@ pub(crate) struct Message {
 pub(crate) struct Choices {
     pub(crate) agent: Agent,
     claude: Option<Model>,
+    codex: Option<Model>,
     antigravity: Option<Model>,
 }
 
@@ -60,6 +64,7 @@ impl Choices {
     /// The model last chosen for an agent, or `None` for its own default.
     pub(crate) const fn model(&mut self, agent: Agent) -> &mut Option<Model> {
         match agent {
+            Agent::Codex => &mut self.codex,
             Agent::Antigravity => &mut self.antigravity,
             _ => &mut self.claude,
         }
@@ -94,12 +99,30 @@ pub(crate) struct Live {
     pub(crate) activity: String,
     pub(crate) started: u64,
     pub(crate) updated: u64,
+    #[serde(default)]
+    pub(crate) steps: Vec<Step>,
+    /// When the step that waits for the user began to wait.
+    #[serde(default)]
+    pub(crate) asked: u64,
+}
+
+/// What the user decided about a step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Decision {
+    pub(crate) step: String,
+    pub(crate) allow: bool,
 }
 
 impl Live {
     /// Whether the answering process died without cleaning up.
     pub(crate) fn stalled(&self) -> bool {
         now_ms() > self.updated + 10 * HEARTBEAT
+    }
+
+    /// The step that the user has to allow or deny.
+    pub(crate) fn waiting(&self) -> Option<&Step> {
+        let mut steps = self.steps.iter();
+        steps.find(|step| step.state == StepState::Waiting && !self.stalled())
     }
 }
 
@@ -154,6 +177,11 @@ impl Files {
     /// Its existence asks the answering process to stop.
     pub(crate) fn stop(&self) -> PathBuf {
         self.0.join("stop")
+    }
+
+    /// Answers the step that waits.
+    pub(crate) fn decision(&self) -> PathBuf {
+        self.0.join("decision.json")
     }
 }
 

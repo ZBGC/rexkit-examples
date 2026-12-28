@@ -6,13 +6,13 @@ Custom blocks for [Superlogical Rex](https://www.superlogical.com/rex), made wit
 
 | Block | What it does | Install |
 | --- | --- | --- |
-| [Chat](chat) | A chat window for Claude Code and Antigravity | `cargo install rexkit-chat && rexkit-chat install` |
+| [Chat](chat) | A chat window for Claude Code, Codex and Antigravity, where you allow or deny what Claude wants to do | `cargo install rexkit-chat && rexkit-chat install` |
 | [Review](review) | Shows what an agent changed in each turn, with comments and undo | `cargo install rexkit-review && rexkit-review install` |
 | [Usage](usage) | Usage bars for Claude Code and Antigravity | `cargo install rexkit-usage && rexkit-usage install` |
 
 After installing one, run `rex config reload`. They need Rex 1.1.0-preview.4 or later, and run on macOS, Linux, and Windows.
 
-![Asking a question in the chat block](demo/chat.gif)
+![Allowing an edit in the chat block](demo/chat.gif)
 
 ![Reviewing an agent's turn, commenting on a line, and undoing it](demo/review.gif)
 
