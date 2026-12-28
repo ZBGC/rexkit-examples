@@ -7,21 +7,49 @@ def say(**line):
     print(json.dumps(line), flush=True)
 
 
-prompt = sys.stdin.read()
+# Chat keeps the input open for its answers, and sends messages as JSON. Others send only text.
+host = "--input-format" in sys.argv
+prompt = json.loads(sys.stdin.readline())["message"]["content"] if host else sys.stdin.read()
 say(type="system", session_id="sample")
-for tool, detail in [("Read", {"file_path": "src/limiter.rs"}), ("Grep", {"pattern": "fn allow"})]:
-    say(type="assistant", message={"content": [{"type": "tool_use", "name": tool, "input": detail}]})
-    time.sleep(1.2)
-answer = """**Yes, there's a race.** `allow` reads the count and then adds to it, so two requests that arrive together can both pass.
 
-- Use `fetch_add`, which does both in one step
-- Test it with 50 requests at once
 
-Press `ctrl+r` to let me edit, and I'll fix it."""
+def use(tool, detail, wait=1.0):
+    say(type="assistant", message={"content": [{"type": "tool_use", "id": tool, "name": tool, "input": detail}]})
+    time.sleep(wait)
+
+
+def done(tool, output):
+    part = {"type": "tool_result", "tool_use_id": tool, "content": output}
+    say(type="user", message={"content": [part]})
+
+
+use("Read", {"file_path": "src/limiter.rs"})
+done("Read", "pub fn allow(&self) -> bool {")
+answer = """**Fixed.** `allow` read the count and then added to it, so two requests could both pass.
+
+```rust
+let count = self.count.fetch_add(1, SeqCst);
+```
+
+| Requests at once | Before | Now |
+|---|---|---|
+| 50, with a limit of 10 | 13 passed | 10 passed |"""
 if "\n> " in prompt:  # A line from Review.
     answer = """**Yes, that was a race.** Two requests could both read the same count before either one stored it.
 
 The new line fixes it: `fetch_add` reads and adds in one step."""
+elif host:
+    change = {
+        "file_path": "src/limiter.rs",
+        "old_string": "let count = self.count.load(SeqCst);\nself.count.store(count + 1, SeqCst);",
+        "new_string": "let count = self.count.fetch_add(1, SeqCst);",
+    }
+    use("Edit", change, 0.2)
+    request = {"subtype": "can_use_tool", "tool_name": "Edit", "tool_use_id": "Edit", "input": change}
+    say(type="control_request", request_id="1", request=request)
+    sys.stdin.readline()
+    done("Edit", "Updated")
+    time.sleep(1)
 for word in answer.split(" "):
     delta = {"type": "text_delta", "text": word + " "}
     say(type="stream_event", event={"type": "content_block_delta", "delta": delta})
