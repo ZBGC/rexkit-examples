@@ -2,7 +2,32 @@
 
 [![CI](https://github.com/ZBGC/rexkit-examples/actions/workflows/ci.yml/badge.svg)](https://github.com/ZBGC/rexkit-examples/actions/workflows/ci.yml)
 
-Custom blocks for [Superlogical Rex](https://www.superlogical.com/rex), made with [RexKit](https://github.com/ZBGC/rexkit). Install them, or read them to see how a larger block is made.
+Custom blocks for [Superlogical Rex](https://www.superlogical.com/rex), made with [RexKit](https://github.com/ZBGC/rexkit). Install them, or read them to see how a block is made. They aren't part of RexKit: installing it doesn't add any of them.
+
+## In Lua
+
+Each is one file, `block.lua`, beside a copy of [RexKit's kit](https://github.com/ZBGC/rexkit/blob/main/docs/lua-kit.md).
+
+![The Player block: a music player with a moving cover, its own fonts, and buttons](demo/player.gif)
+
+| Block | What it does |
+| --- | --- |
+| [Player](lua/player/block.lua) | Plays the music in a folder, with a GIF, video or picture as the cover. It has normal fonts, and buttons to click. For macOS |
+| [Photo Desk](lua/photos/block.lua) | Pick, rate and caption the photos in a folder. It has pictures, files that you drop in or drag out, and slow work. For macOS |
+| [Agents](lua/agents/block.lua) | Every coding agent that is open, with those that need you first. You can look at one, answer it, or go to it. It needs RexKit's runtime |
+| [Feed](lua/feed/block.lua) | Follows any program, such as a log or a build. You can filter it, and send a line to another block |
+| [Notes](lua/notes/block.lua) | Your Obsidian vault, or a folder of Markdown files. It takes lines from other blocks |
+
+To install one, such as Notes, with [the `rexkit` command](https://github.com/ZBGC/rexkit#make-a-block):
+
+```bash
+git clone https://github.com/ZBGC/rexkit-examples
+cd rexkit-examples/lua/notes && rexkit install && rex block new local.notes.block
+```
+
+![The Agents block: an agent asks for permission and moves to the top, and another one gets a reply](demo/agents.gif)
+
+## In Rust
 
 | Block | What it does | Install |
 | --- | --- | --- |
@@ -20,7 +45,7 @@ Review and Chat work together: press `a` on a line in Review, and it waits in Ch
 
 ![Commenting on a line in Review, sending it to Chat, and getting an answer](demo/together.gif)
 
-These recordings use a sample agent with a made-up answer. To record them again, run `demo/blocks.sh` with `chat`, `review` or `together`.
+These recordings use a sample agent with a made-up answer. To record them again, run `demo/blocks.sh` with `chat`, `review` or `together`, or `demo/agents.sh`. The one of Player is put together from the pictures that the block draws.
 
 ## What to look at
 
