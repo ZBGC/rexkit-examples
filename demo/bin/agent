@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Stands in for a coding agent in the recordings: agent APP STATE MESSAGE TEXT
+status() { printf '\033]7501;state=%s:app=%s:msg=%s\033\\' "$1" "$app" "$(printf %s "$2" | base64)"; }
+app=$1
+status "$2" "$3"
+printf '\n%s\n' "$4"
+while read -r line; do
+  case $line in
+    ask)
+      status blocked "Delete the old migrations?"
+      printf '\nI want to run: rm migrations/2024_*\n\n  1. Yes\n  2. No\n'
+      ;;
+    *)
+      status working "Adding a free plan"
+      printf 'Sure, I will add it next to the other two.\n'
+      ;;
+  esac
+done

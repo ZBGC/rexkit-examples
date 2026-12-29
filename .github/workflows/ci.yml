@@ -81,6 +81,9 @@ jobs:
           for block in chat review usage; do
             (cd "$block" && rexkit check)
           done
+          for block in lua/*/; do
+            (cd "$block" && rexkit check)
+          done
 
   msrv:
     name: MSRV (1.88)
