@@ -13,10 +13,16 @@ Each is one file, `block.lua`, beside a copy of [RexKit's kit](https://github.co
 | Block | What it does |
 | --- | --- |
 | [Player](lua/player/block.lua) | Plays the music in a folder, with a GIF, video or picture as the cover. It has normal fonts, and buttons to click. For macOS |
+| [Chat](lua/chat/block.lua) | A chat with Claude that looks like an app: bubbles, buttons, and a sound when the answer is there. It can read your files and search the web, and changes nothing. For macOS, with Claude Code |
+| [Git panel](lua/git-panel/block.lua) | A GUI for `git status`, in 75 lines. [This guide](https://github.com/ZBGC/rexkit/blob/main/docs/first-gui.md) makes it step by step. Change `FOLDER` in it first |
 | [Photo Desk](lua/photos/block.lua) | Pick, rate and caption the photos in a folder. It has pictures, files that you drop in or drag out, and slow work. For macOS |
 | [Agents](lua/agents/block.lua) | Every coding agent that is open, with those that need you first. You can look at one, answer it, or go to it. It needs RexKit's runtime |
 | [Feed](lua/feed/block.lua) | Follows any program, such as a log or a build. You can filter it, and send a line to another block |
 | [Notes](lua/notes/block.lua) | Your Obsidian vault, or a folder of Markdown files. It takes lines from other blocks |
+
+![The Lua Chat block: a question in a blue bubble, and Claude's answer](demo/lua-chat.webp)
+
+![The Git panel block: a branch name, changed files with colored badges, and a Stage all button](demo/git-panel.webp)
 
 To install one, such as Notes, with [the `rexkit` command](https://github.com/ZBGC/rexkit#make-a-block):
 
