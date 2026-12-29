@@ -51,7 +51,7 @@ kit.block{
   draw = function(self, frame)
     local page = kit.canvas(self, frame)
     page:rect(0, 0, page.width, page.height, { fill = "#15141f" })
-    page:text(24, 44, self.cache.branch or "Waiting for git", { size = 26, weight = 700, fill = "#ffffff" })
+    page:text(24, 44, self.cache.branch or "Waiting for git", { size = 26, weight = 700, fill = "#ffffff", width = page.width - 160 })
 
     page:rect(page.width - 124, 24, 100, 32, { fill = "#6c5ce7", radius = 16 })
     page:text(page.width - 74, 45, "Stage all", { size = 13, weight = 600, fill = "#ffffff", align = "center" })

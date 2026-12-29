@@ -13,6 +13,7 @@ Each is one file, `block.lua`, beside a copy of [RexKit's kit](https://github.co
 | Block | What it does |
 | --- | --- |
 | [Player](lua/player/block.lua) | Plays the music in a folder, with a GIF, video or picture as the cover. It has normal fonts, and buttons to click. For macOS |
+| [Vitals](lua/vitals/block.lua) | How busy your Mac is: rings, live charts, and your apps with their icons. Click a ring for its chart. It fits a phone too. For macOS |
 | [Chat](lua/chat/block.lua) | A chat with Claude that looks like an app: bubbles, buttons, and a sound when the answer is there. It can read your files and search the web, and changes nothing. For macOS, with Claude Code |
 | [Git panel](lua/git-panel/block.lua) | A GUI for `git status`, in 75 lines. [This guide](https://github.com/ZBGC/rexkit/blob/main/docs/first-gui.md) makes it step by step. Change `FOLDER` in it first |
 | [Photo Desk](lua/photos/block.lua) | Pick, rate and caption the photos in a folder. It has pictures, files that you drop in or drag out, and slow work. For macOS |
