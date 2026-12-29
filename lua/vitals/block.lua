@@ -5,7 +5,10 @@
 ---@type rexkit
 local kit = require("block_vitals.rexkit")
 
-local PAGE, CARD, LINE, INK, SOFT = "#12111a", "#1c1b29", "#2c2a3d", "#ffffff", "#a09db5"
+-- There is no color behind the page, so that your terminal's own background shows. Cards and lines are a little
+-- white on top of it, which goes with any dark theme.
+local INK, SOFT = "#ffffff", "#a0a4ae"
+local CARD, LINE, LIT = 0.06, 0.09, 0.16
 local BLUE, GREEN, AMBER, VIOLET, RED = "#3987e5", "#199e70", "#c98500", "#9085e9", "#e66767"
 local MOST = 60 -- how many samples a chart has, 2 seconds apart
 
@@ -110,8 +113,13 @@ local function get_icons(self)
   end)
 end
 
+local function glass(page, x, y, width, height, much, radius)
+  page:rect(x, y, width, height, { fill = "#ffffff", opacity = much, radius = radius })
+end
+
 local function card(page, x, y, width, height, lit)
-  page:rect(x, y, width, height, { fill = CARD, radius = 14, stroke = lit or nil, stroke_width = lit and 1.5 or nil })
+  glass(page, x, y, width, height, CARD, 14)
+  if lit then page:rect(x, y, width, height, { radius = 14, stroke = lit, stroke_width = 1.5 }) end
 end
 
 -- A ring that is full at 100, with a track of its own color.
@@ -156,7 +164,7 @@ local function area(page, x, y, width, height, values, top, color, id)
     .. '<stop offset="1" stop-color="%s" stop-opacity="0.02"/></linearGradient></defs>', id, color, color))
   page:svg(string.format('<path d="%sL%.1f %.1fL%.1f %.1fZ" fill="url(#%s)"/>', line, last_x, y + height, first_x, y + height, id))
   page:svg(string.format('<path d="%s" fill="none" stroke="%s" stroke-width="2" stroke-linejoin="round"/>', line, color))
-  page:circle(last_x, last_y, 4, { fill = color, stroke = CARD, stroke_width = 2 })
+  page:circle(last_x, last_y, 4, { fill = color })
 end
 
 -- The card around a chart, with lines at the half and the top. Returns where the chart goes.
@@ -166,10 +174,10 @@ local function plot(page, x, y, width, height, title, half, top)
   local down, tall = y + 44, height - 74
   for i, label in ipairs{ top, half } do
     local at = down + (i - 1) * tall / 2
-    page:rect(x + 16, at, width - 80, 1, { fill = LINE })
+    glass(page, x + 16, at, width - 80, 1, LINE)
     page:text(x + width - 14, at + 4, label, { size = 10, fill = SOFT, align = "right" })
   end
-  page:rect(x + 16, down + tall, width - 80, 1, { fill = LINE })
+  glass(page, x + 16, down + tall, width - 80, 1, LINE)
   page:text(x + 16, y + height - 12, "2 minutes ago", { size = 10, fill = SOFT })
   page:text(x + width - 64, y + height - 12, "now", { size = 10, fill = SOFT, align = "right" })
   return x + 16, down, width - 80, tall
@@ -204,10 +212,10 @@ local function app_list(self, page, x, y, width, height)
   local by = self.state.sort
   card(page, x, y, width, height)
   page:text(x + 16, y + 30, "Apps", { size = 15, weight = 700, fill = INK })
-  page:rect(x + width - 152, y + 12, 136, 26, { fill = PAGE, radius = 13 })
+  glass(page, x + width - 152, y + 12, 136, 26, CARD, 13)
   for i, one in ipairs{ { "cpu", "CPU" }, { "memory", "Memory" } } do
     local left, on = x + width - 220 + i * 68, by == one[1]
-    if on then page:rect(left + 2, y + 14, 64, 22, { fill = "#3a3752", radius = 11 }) end
+    if on then glass(page, left + 2, y + 14, 64, 22, LIT, 11) end
     page:text(left + 34, y + 29, one[2], { size = 11, weight = 600, fill = on and INK or SOFT, align = "center" })
     page:button(left, y + 8, 68, 34, function(self) self.state = { chart = self.state.chart, sort = one[1] } self:redraw() end)
   end
@@ -224,13 +232,13 @@ local function app_list(self, page, x, y, width, height)
       page:svg(string.format('<image x="%g" y="%g" width="28" height="28" xlink:href="data:image/png;base64,%s"/>', x + 14, top + 2, icon))
     else
       if app.path ~= "" then self.cache.wanted[app.path] = true end
-      page:rect(x + 17, top + 5, 22, 22, { fill = LINE, radius = 6 })
+      glass(page, x + 17, top + 5, 22, 22, LINE, 6)
       page:text(x + 28, top + 20, app.name:sub(1, 1):upper(), { size = 11, weight = 700, fill = SOFT, align = "center" })
     end
     local value = by == "cpu" and string.format("%.1f%%", app.cpu) or bytes(app.memory)
     page:text(x + 52, top + 15, app.name, { size = 13, weight = 500, fill = INK, width = wide - 110 })
     page:text(x + width - 16, top + 15, value, { size = 12, fill = SOFT, align = "right" })
-    page:rect(x + 52, top + 22, wide - 36, 4, { fill = LINE, radius = 2 })
+    glass(page, x + 52, top + 22, wide - 36, 4, LINE, 2)
     page:rect(x + 52, top + 22, math.max(4, (wide - 36) * app[by] / most), 4, { fill = by == "cpu" and BLUE or VIOLET, radius = 2 })
   end
 end
@@ -264,7 +272,6 @@ kit.block{
 
     local page = kit.canvas(self, frame)
     local gap, x, y, width = 12, 16, 16, page.width - 32
-    page:rect(0, 0, page.width, page.height, { fill = PAGE })
 
     if page.height > 440 then
       local up = now.boot and os.time() - now.boot or 0
