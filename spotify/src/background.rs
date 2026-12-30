@@ -38,6 +38,18 @@ pub(crate) fn run(words: &[&str]) -> bool {
         ["poll"] => refresh(None),
         [ref command @ .., HERE] => return play_here(command),
         ["save", uri] => save(uri),
+        ["add", playlist, uri] => edited(api::add(playlist, uri), "Added.", false),
+        ["remove", playlist, uri] => edited(api::remove(playlist, uri), "Removed.", true),
+        ["create", name] => edited(api::create(name), "Playlist created.", true),
+        ["rename", playlist, name] => edited(api::rename(playlist, name), "Renamed.", true),
+        ["move", playlist, from, before] => {
+            if let (Ok(from), Ok(before)) = (from.parse(), before.parse()) {
+                let done = api::reorder(playlist, from, before);
+                // The pane moved the row already, so only a failure needs a new look.
+                let failed = done.is_err();
+                edited(done, "Moved.", failed);
+            }
+        }
         _ => {
             let Some(done) = change(words, None) else {
                 return false;
@@ -155,6 +167,25 @@ fn save(uri: &str) {
     }
     report.save();
     listing.save();
+}
+
+/// Says how a change to a playlist went, and `reload`s the list that it changed.
+fn edited(done: Result<(), Error>, says: &str, reload: bool) {
+    let mut listing = Listing::load();
+    listing.note = Some(done.map_or_else(|err| err.to_string(), |()| says.to_owned()));
+    listing.save();
+    let Some(source) = listing.source.filter(|_| reload) else {
+        return;
+    };
+    // Spotify takes a moment to show what it was told.
+    thread::sleep(SETTLE);
+    let answer = api::list(&source, 0).map_err(|err| err.to_string());
+    let mut listing = Listing::load();
+    if listing.source.as_ref() == Some(&source) {
+        listing.rows.clear();
+        listing.add(answer);
+        listing.save();
+    }
 }
 
 fn list(source: &Source, offset: u32) {

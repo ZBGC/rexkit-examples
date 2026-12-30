@@ -221,6 +221,11 @@ impl Spotify {
                 self.open(Source::Library);
             }
             "f" => self.save_current(),
+            "i" => {
+                let uri = self.report.playback.as_ref().map(|now| now.uri.clone());
+                self.screen.trail.clear();
+                self.add_to_playlist(uri.unwrap_or_default());
+            }
             "q" => {
                 self.screen.trail.clear();
                 self.open(Source::Queue);

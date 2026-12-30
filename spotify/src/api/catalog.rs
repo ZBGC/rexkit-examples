@@ -1,4 +1,4 @@
-//! Lists of things to play (search results, the library, the queue), and saving to the library.
+//! Lists of things to play (search results, the library, the queue).
 
 use super::{player, send, Error, API};
 use crate::auth;
@@ -33,6 +33,10 @@ pub(crate) enum Source {
     Audiobook {
         uri: String,
         name: String,
+    },
+    /// The playlists, to add this song to one.
+    AddTo {
+        uri: String,
     },
     Liked,
     /// What plays next.
@@ -72,6 +76,9 @@ pub(crate) struct Found {
     /// Where an episode was left.
     #[serde(default)]
     pub(crate) resume_ms: u64,
+    /// Where it is in its list, counting the rows that aren't shown.
+    #[serde(default)]
+    pub(crate) at: u32,
 }
 
 /// The rows above the playlists.
@@ -141,6 +148,7 @@ fn row(item: &Value) -> Option<Found> {
             .as_u64()
             .filter(|_| item["resume_point"]["fully_played"].as_bool() != Some(true))
             .unwrap_or_default(),
+        at: 0,
     })
 }
 
@@ -172,7 +180,11 @@ fn library_page(body: &Value, field: Option<&str>, offset: u32, size: u32) -> Pa
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|item| row(field.map_or(item, |field| &item[field])))
+        .zip(offset..)
+        .filter_map(|(item, at)| {
+            let found = row(field.map_or(item, |field| &item[field]))?;
+            Some(Found { at, ..found })
+        })
         .collect();
     Page {
         rows,
@@ -181,7 +193,7 @@ fn library_page(body: &Value, field: Option<&str>, offset: u32, size: u32) -> Pa
 }
 
 /// The ID in a URI such as `spotify:album:abc`.
-fn id(uri: &str) -> String {
+pub(super) fn id(uri: &str) -> String {
     auth::encode(uri.rsplit(':').next().unwrap_or_default())
 }
 
@@ -207,6 +219,7 @@ fn device_page() -> Result<Page, Error> {
             context: None,
             opens: None,
             resume_ms: 0,
+            at: 0,
         })
         .collect();
     Ok(Page { rows, next: None })
@@ -314,6 +327,10 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             }
             Ok(page)
         }
+        Source::AddTo { .. } => {
+            let body = get(format!("me/playlists?limit={LIBRARY_PAGE}&offset={offset}"))?;
+            Ok(library_page(&body, None, offset, LIBRARY_PAGE))
+        }
         Source::Liked => {
             let body = get(format!("me/tracks?limit={LIBRARY_PAGE}&offset={offset}"))?;
             Ok(library_page(&body, Some("track"), offset, LIBRARY_PAGE))
@@ -358,24 +375,6 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             Ok(page)
         }
     }
-}
-
-/// Whether a song or album is in the library.
-pub(crate) fn is_saved(uri: &str) -> Result<bool, Error> {
-    let url = format!("{API}/me/library/contains?uris={}", auth::encode(uri));
-    Ok(send("GET", &url, None)?[0].as_bool().unwrap_or_default())
-}
-
-/// Saves to the library, or removes what is there. `true` if it saved.
-pub(crate) fn toggle_saved(uri: &str) -> Result<bool, Error> {
-    let save = !is_saved(uri)?;
-    let method = if save { "PUT" } else { "DELETE" };
-    send(
-        method,
-        &format!("{API}/me/library?uris={}", auth::encode(uri)),
-        None,
-    )?;
-    Ok(save)
 }
 
 #[cfg(test)]

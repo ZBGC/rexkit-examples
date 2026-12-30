@@ -33,6 +33,7 @@ rex block new dev.rexkit.spotify
 | `s`, `x` | Shuffle, repeat |
 | `/` | Search for songs, albums, artists and playlists |
 | `b` | Your library: liked songs, albums, artists, recent and top, podcasts, audiobooks, playlists |
+| `i` | Add the song to a playlist |
 | `q` | The queue: what plays next |
 | `d` | Devices: choose where it plays |
 | `a`, `t` | Album, artist of the song |
@@ -41,7 +42,7 @@ rex block new dev.rexkit.spotify
 | `o` | Open the song on the web |
 | `r` | Refresh |
 
-In a list, `enter` plays a song or opens a playlist, album or artist, `p` plays the row, `e` adds a song to the queue, `f` saves or unsaves, follows or unfollows an artist or playlist (press it twice), and `esc` goes back. More results load as you reach the bottom. Podcast episodes go on from where you left them. You can also click the buttons, the progress bar, a result and the device's name.
+In a list, `enter` plays a song or opens a playlist, album or artist, `p` plays the row, `e` adds a song to the queue, `f` saves or unsaves, follows or unfollows an artist or playlist (press it twice), and `esc` goes back. `i` adds the row to a playlist. In your library, `c` makes a playlist and `m` renames one. In a playlist, `x` removes a song (press it twice) and `[` `]` move it. More results load as you reach the bottom. Podcast episodes go on from where you left them. You can also click the buttons, the progress bar, a result and the device's name.
 
 In a pane 80 columns or wider, the cover is beside the player, drawn with colored characters.
 

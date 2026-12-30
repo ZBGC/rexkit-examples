@@ -3,6 +3,7 @@
 // Clippy wants `pub`, which `unreachable_pub` rejects.
 #![allow(clippy::redundant_pub_crate)]
 
+mod actions;
 mod list;
 mod lyrics;
 mod player;
@@ -50,6 +51,9 @@ struct Screen {
     /// The lists opened on the way to this one, which is last.
     #[serde(default)]
     trail: Vec<Source>,
+    /// Set while typing the name of a playlist: its URI, or nothing for a new one.
+    #[serde(default)]
+    naming: Option<String>,
     /// What a second press of the same key will do.
     #[serde(default)]
     armed: Option<String>,
@@ -98,6 +102,7 @@ impl Spotify {
     fn show(&mut self, view: View) {
         self.screen.view = view;
         self.screen.typing = false;
+        self.screen.naming = None;
         self.screen.list = List::default();
         if view == View::Lyrics {
             self.want_lyrics();

@@ -5,9 +5,11 @@
 #![allow(clippy::redundant_pub_crate)]
 
 mod catalog;
+mod edit;
 mod player;
 
-pub(crate) use catalog::{is_saved, list, toggle_saved, Found, Page, Source};
+pub(crate) use catalog::{list, Found, Page, Source};
+pub(crate) use edit::{add, create, is_saved, remove, rename, reorder, toggle_saved};
 pub(crate) use player::{
     control, device_named, next_device, play, play_songs, playback, start, transfer, Playback,
 };
