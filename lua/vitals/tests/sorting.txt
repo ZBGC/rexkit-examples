@@ -1,0 +1,13 @@
+# The numbers come from sample.tsv, so it's the same on every computer.
+size:110,40
+live:watch:@sample.tsv
+see:Apple M4 Pro
+see:CPU: 18% (12 cores)
+see:Memory: 50% (12 of 24 GB)
+see:Battery: 84% (charging)
+see:- Browser  4.0 GB
+c
+see:- Studio  8.0%
+m
+see:Memory in use
+look:wide
