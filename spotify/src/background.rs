@@ -4,8 +4,8 @@
 #![allow(clippy::redundant_pub_crate)]
 
 use crate::{
-    api::{self, Error, Source},
-    cover, lyrics, soloist,
+    api::{self, Error, Playback, Source},
+    cover, live, lyrics, soloist,
     state::{Listing, Report},
     store::now_ms,
 };
@@ -19,6 +19,11 @@ pub(crate) const HERE: &str = "--soloist";
 
 /// Does the work that `words` names. `false` if they name none.
 pub(crate) fn run(words: &[&str]) -> bool {
+    // Soloist takes orders itself, and its events then say what changed.
+    let asked = words.strip_suffix(&[HERE]).unwrap_or(words);
+    if live::active() && soloist::ctl(asked) {
+        return true;
+    }
     match *words {
         ["list", source, offset] => {
             if let (Ok(source), Ok(offset)) = (serde_json::from_str(source), offset.parse()) {
@@ -44,19 +49,21 @@ pub(crate) fn run(words: &[&str]) -> bool {
     true
 }
 
-/// Plays on this computer, and then waits for the Soloist that it had to start.
+/// Plays on this computer, and then listens to the Soloist that does it.
 fn play_here(words: &[&str]) -> bool {
-    let (done, child) = match soloist::device() {
+    let (done, started) = match soloist::device() {
         Ok((id, child)) => match change(words, Some(&id)) {
-            Some(done) => (done, child),
+            Some(done) => (done, Some((id, child))),
             None => return false,
         },
         Err(err) => (Err(err), None),
     };
     thread::sleep(SETTLE);
     refresh(done.err());
-    if let Some(mut child) = child {
-        let _ = child.wait();
+    if let Some((id, child)) = started {
+        if child.is_some() || !live::listening() {
+            live::follow(child, &id);
+        }
     }
     true
 }
@@ -91,8 +98,7 @@ fn refresh(failed: Option<Error>) {
     match read {
         Ok(playback) => {
             if let Some(song) = &playback {
-                cover::fetch(&song.image);
-                note_saved(&mut report, &song.uri);
+                decorate(&mut report, song);
             }
             report.playback = playback;
             report.fetched_at_ms = now_ms();
@@ -107,13 +113,19 @@ fn refresh(failed: Option<Error>) {
     report.save();
 }
 
-/// Asks once for each song whether it is in the library. Without permission, no heart shows.
-fn note_saved(report: &mut Report, uri: &str) {
-    if report.saved.as_ref().is_some_and(|(known, _)| known == uri) {
+/// Gets what a new song needs: its cover, and once, whether it is in the library. Without
+/// permission, no heart shows.
+pub(crate) fn decorate(report: &mut Report, song: &Playback) {
+    cover::fetch(&song.image);
+    if report
+        .saved
+        .as_ref()
+        .is_some_and(|(known, _)| *known == song.uri)
+    {
         return;
     }
-    if let Ok(saved) = api::is_saved(uri) {
-        report.saved = Some((uri.to_owned(), saved));
+    if let Ok(saved) = api::is_saved(&song.uri) {
+        report.saved = Some((song.uri.clone(), saved));
     }
 }
 

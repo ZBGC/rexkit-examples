@@ -15,6 +15,7 @@ mod api;
 mod auth;
 mod background;
 mod cover;
+mod live;
 mod lyrics;
 mod soloist;
 mod state;

@@ -9,6 +9,7 @@ use crate::{
     store,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     path::PathBuf,
     process::{Child, Command, Stdio},
@@ -17,7 +18,7 @@ use std::{
 };
 
 /// The name under which this computer shows up in Spotify.
-const NAME: &str = "Rex";
+pub(crate) const NAME: &str = "Rex";
 /// Seconds to wait for it to show up.
 const PATIENCE: u64 = 20;
 /// What Soloist exits with once its build is 90 days old.
@@ -87,6 +88,53 @@ fn running(program: &PathBuf) -> bool {
         })
 }
 
+/// The words that `soloist ctl` takes for a command of the pane.
+fn ctl_words<'a>(words: &[&'a str]) -> Option<Vec<&'a str>> {
+    Some(match *words {
+        ["play"] => vec!["play"],
+        ["pause"] => vec!["pause"],
+        ["next"] => vec!["next"],
+        ["previous"] => vec!["prev"],
+        ["seek", ms] => vec!["seek", ms],
+        ["volume", percent] => vec!["volume", percent],
+        ["shuffle", on] => vec!["shuffle", if on == "true" { "on" } else { "off" }],
+        ["repeat", state] => vec!["repeat", state],
+        ["queue", uri] => vec!["add-to-queue", uri],
+        _ => return None,
+    })
+}
+
+/// Tells Soloist directly. `false` if it can't, so that Spotify has to be asked.
+pub(crate) fn ctl(words: &[&str]) -> bool {
+    let (Some(words), Ok(program)) = (ctl_words(words), program()) else {
+        return false;
+    };
+    command(&program)
+        .arg("ctl")
+        .args(words)
+        .stdout(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// What Soloist is playing, as one `playback_state` event.
+pub(crate) fn state() -> Option<Value> {
+    let output = command(&program().ok()?)
+        .args(["ctl", "now", "--json"])
+        .output()
+        .ok()?;
+    serde_json::from_slice(&output.stdout).ok()
+}
+
+/// Prints a line for each thing that happens.
+pub(crate) fn trace() -> Option<Child> {
+    command(&program().ok()?)
+        .args(["ctl", "trace"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .ok()
+}
+
 /// The ID of this computer's device, after starting Soloist if it isn't there.
 ///
 /// The second value is the Soloist that this call started. The caller has to wait for it: when a
@@ -100,7 +148,8 @@ pub(crate) fn device() -> Result<(String, Option<Child>), Error> {
         None
     } else {
         let started = command(&program)
-            .args(["--device-name", NAME])
+            // A socket on this computer only, for `ctl`. It has no password.
+            .args(["--device-name", NAME, "--ws", "127.0.0.1:0"])
             .stdout(Stdio::null())
             .spawn()
             .map_err(|err| Error::Other(format!("Soloist: {err}")))?;
@@ -124,4 +173,16 @@ pub(crate) fn device() -> Result<(String, Option<Child>), Error> {
     Err(Error::Other(format!(
         "{NAME} didn't appear. Pick it once in a Spotify app."
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turns_commands_into_ctl_words() {
+        assert_eq!(ctl_words(&["shuffle", "true"]), Some(vec!["shuffle", "on"]));
+        assert_eq!(ctl_words(&["previous"]), Some(vec!["prev"]));
+        assert_eq!(ctl_words(&["device"]), None);
+    }
 }

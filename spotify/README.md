@@ -45,7 +45,7 @@ In a list, `enter` plays a song or opens a playlist, album or artist, `p` plays 
 
 In a pane 80 columns or wider, the cover is beside the player, drawn with colored characters.
 
-While a pane is open, it asks Spotify what is playing every 10 seconds, or at the end of the song, every 30 seconds when paused and every minute when there is nothing.
+While a pane is open, it asks Spotify what is playing every 10 seconds, or at the end of the song, every 30 seconds when paused and every minute when there is nothing. While Soloist plays, it doesn't ask: one background process listens to Soloist, which needs its local socket (no password, this computer only). Soloist is stopped after 10 minutes without music.
 
 ## Play on this computer without the Spotify app
 

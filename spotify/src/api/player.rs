@@ -34,7 +34,10 @@ pub(crate) struct Playback {
 
 /// `None` when nothing is playing anywhere.
 fn parse(body: &Value) -> Option<Playback> {
-    let item = body.get("item").filter(|item| item.is_object())?;
+    // A device that just started can send a song before anything is known about it.
+    let item = body
+        .get("item")
+        .filter(|item| item["name"].as_str().is_some_and(|name| !name.is_empty()))?;
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     // A song has artists, and a podcast episode has a show.
     let artists: Vec<&str> = item["artists"]
