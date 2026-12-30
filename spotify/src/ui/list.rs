@@ -145,13 +145,15 @@ impl Spotify {
             Some(Source::TopArtists) => "Your top artists",
             Some(Source::Episodes) => "Saved episodes",
             Some(Source::Podcasts) => "Podcasts",
+            Some(Source::Audiobooks) => "Audiobooks",
             Some(Source::Queue) => "Up next",
             Some(Source::Devices) => "Devices",
             Some(
                 Source::Playlist { name, .. }
                 | Source::Album { name, .. }
                 | Source::Artist { name, .. }
-                | Source::Podcast { name, .. },
+                | Source::Podcast { name, .. }
+                | Source::Audiobook { name, .. },
             ) => name,
             Some(Source::Search(_)) | None => {
                 let mut title = vec![Span::styled("Search: ", green)];
@@ -248,6 +250,10 @@ impl Spotify {
                 uri: found.uri,
                 name: found.name,
             }),
+            "book" => self.open(Source::Audiobook {
+                uri: found.uri,
+                name: found.name,
+            }),
             _ => self.play_selected(),
         }
     }
@@ -294,7 +300,7 @@ impl Spotify {
 
     fn save_selected(&mut self) {
         let row = self.selected();
-        let saves = |kind: &str| matches!(kind, "song" | "episode" | "album" | "podcast");
+        let saves = |kind: &str| matches!(kind, "song" | "episode" | "album" | "podcast" | "book");
         if let Some(found) = row.filter(|row| saves(&row.kind)) {
             self.start(&["save", &found.uri]);
         }

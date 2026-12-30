@@ -29,6 +29,11 @@ pub(crate) enum Source {
         uri: String,
         name: String,
     },
+    Audiobooks,
+    Audiobook {
+        uri: String,
+        name: String,
+    },
     Liked,
     /// What plays next.
     Queue,
@@ -52,7 +57,8 @@ pub(crate) enum Source {
 /// A row of a list.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Found {
-    /// `song`, `episode`, `album`, `artist`, `playlist`, `podcast`, `device`, or empty for a part of the library.
+    /// `song`, `episode`, `album`, `artist`, `playlist`, `podcast`, `book`,
+    /// `chapter`, `device`, or empty for a part of the library.
     pub(crate) kind: String,
     pub(crate) name: String,
     /// The artists, or the owner of a playlist.
@@ -79,6 +85,7 @@ fn library_parts() -> Vec<Found> {
         ("Your top artists", Source::TopArtists),
         ("Saved episodes", Source::Episodes),
         ("Podcasts", Source::Podcasts),
+        ("Audiobooks", Source::Audiobooks),
     ]
     .into_iter()
     .map(|(name, source)| Found {
@@ -103,8 +110,10 @@ fn text(value: &Value) -> String {
 /// A song, album, artist or playlist. `None` where Spotify puts `null`, or hides one.
 fn row(item: &Value) -> Option<Found> {
     let uri = item["uri"].as_str()?;
+    // A song or album has artists, and an audiobook authors.
     let artists: Vec<&str> = item["artists"]
         .as_array()
+        .or_else(|| item["authors"].as_array())
         .into_iter()
         .flatten()
         .filter_map(|artist| artist["name"].as_str())
@@ -117,6 +126,7 @@ fn row(item: &Value) -> Option<Found> {
     let kind = match item["type"].as_str()? {
         "track" => "song",
         "show" => "podcast",
+        "audiobook" => "book",
         other => other,
     };
     Some(Found {
@@ -142,6 +152,7 @@ fn search_page(body: &Value, offset: u32) -> Page {
         "playlists",
         "shows",
         "episodes",
+        "audiobooks",
     ];
     let rows = groups
         .iter()
@@ -240,7 +251,7 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
     match source {
         Source::Search(query) => {
             let body = get(format!(
-                "search?type=track,album,artist,playlist,show,episode&limit={SEARCH_PAGE}&offset={offset}&q={}",
+                "search?type=track,album,artist,playlist,show,episode,audiobook&limit={SEARCH_PAGE}&offset={offset}&q={}",
                 auth::encode(query)
             ))?;
             Ok(search_page(&body, offset))
@@ -287,6 +298,21 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             let path = format!("shows/{}/episodes", id(uri));
             let body = get(format!("{path}?limit={LIBRARY_PAGE}&offset={offset}"))?;
             Ok(library_page(&body, None, offset, LIBRARY_PAGE))
+        }
+        Source::Audiobooks => {
+            let body = get(format!(
+                "me/audiobooks?limit={LIBRARY_PAGE}&offset={offset}"
+            ))?;
+            Ok(library_page(&body, None, offset, LIBRARY_PAGE))
+        }
+        Source::Audiobook { uri, .. } => {
+            let path = format!("audiobooks/{}/chapters", id(uri));
+            let body = get(format!("{path}?limit={LIBRARY_PAGE}&offset={offset}"))?;
+            let mut page = library_page(&body, None, offset, LIBRARY_PAGE);
+            for row in &mut page.rows {
+                row.context = Some(uri.clone());
+            }
+            Ok(page)
         }
         Source::Liked => {
             let body = get(format!("me/tracks?limit={LIBRARY_PAGE}&offset={offset}"))?;

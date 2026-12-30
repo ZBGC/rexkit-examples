@@ -165,7 +165,9 @@ fn first_device() -> Result<String, Error> {
 
 /// What to send to play a search result. A song plays within its album, so music goes on after it.
 fn start_body(uri: &str, album_uri: Option<&str>) -> Value {
-    let song = uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:");
+    let song = ["spotify:track:", "spotify:episode:", "spotify:chapter:"]
+        .iter()
+        .any(|kind| uri.starts_with(kind));
     if !song {
         return json!({ "context_uri": uri });
     }
