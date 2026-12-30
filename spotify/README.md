@@ -41,7 +41,7 @@ rex block new dev.rexkit.spotify
 | `o` | Open the song on the web |
 | `r` | Refresh |
 
-In a list, `enter` plays a song or opens a playlist, album or artist, `p` plays the row, `e` adds a song to the queue, `f` saves or unsaves, and `esc` goes back. More results load as you reach the bottom. Podcast episodes go on from where you left them. You can also click the buttons, the progress bar, a result and the device's name.
+In a list, `enter` plays a song or opens a playlist, album or artist, `p` plays the row, `e` adds a song to the queue, `f` saves or unsaves, follows or unfollows an artist or playlist (press it twice), and `esc` goes back. More results load as you reach the bottom. Podcast episodes go on from where you left them. You can also click the buttons, the progress bar, a result and the device's name.
 
 In a pane 80 columns or wider, the cover is beside the player, drawn with colored characters.
 

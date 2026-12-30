@@ -50,6 +50,9 @@ struct Screen {
     /// The lists opened on the way to this one, which is last.
     #[serde(default)]
     trail: Vec<Source>,
+    /// What a second press of the same key will do.
+    #[serde(default)]
+    armed: Option<String>,
     /// From the options the pane was opened with.
     #[serde(default)]
     player: Option<Player>,

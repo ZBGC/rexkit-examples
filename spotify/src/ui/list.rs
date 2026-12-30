@@ -94,7 +94,7 @@ impl Spotify {
         } else if listing.source == Some(Source::Devices) {
             "enter plays there · esc back"
         } else {
-            "enter opens · p plays · e queues · f saves · / searches · esc back"
+            "enter opens · p plays · e queues · f saves or follows · esc back"
         };
         line(frame, 3, 2, help, dim.clone());
 
@@ -170,7 +170,21 @@ impl Spotify {
         vec![Span::styled(truncate(name, cells), green)]
     }
 
+    /// Whether `what` was asked for twice in a row. The first time, says so.
+    fn confirmed(&mut self, armed: Option<&str>, what: &str, says: &str) -> bool {
+        if armed == Some(what) {
+            return true;
+        }
+        self.screen.armed = Some(what.to_owned());
+        let mut listing = Listing::load();
+        listing.note = Some(says.to_owned());
+        listing.save();
+        false
+    }
+
     pub(super) fn list_key(&mut self, event: &KeyEvent) {
+        // Any other key takes back what was armed.
+        let armed = self.screen.armed.take();
         match event.key.as_str() {
             "Esc" => self.back(),
             "Enter" if self.screen.typing => self.submit_search(),
@@ -182,7 +196,7 @@ impl Spotify {
             "Enter" => self.choose(),
             "p" => self.play_selected(),
             "e" => self.queue_selected(),
-            "f" => self.save_selected(),
+            "f" => self.save_selected(armed.as_deref()),
             _ => {
                 let listing = Listing::load();
                 let (count, page) = (listing.rows.len(), self.page());
@@ -231,6 +245,11 @@ impl Spotify {
         };
         if let Some(source) = found.opens {
             return self.open(source);
+        }
+        // The artist at the top of their own page plays.
+        let here = matches!(self.screen.trail.last(), Some(Source::Artist { uri, .. }) if *uri == found.uri);
+        if here {
+            return self.play_selected();
         }
         match found.kind.as_str() {
             "device" => self.move_to(&found.uri),
@@ -298,12 +317,23 @@ impl Spotify {
         self.show(View::Player);
     }
 
-    fn save_selected(&mut self) {
-        let row = self.selected();
-        let saves = |kind: &str| matches!(kind, "song" | "episode" | "album" | "podcast" | "book");
-        if let Some(found) = row.filter(|row| saves(&row.kind)) {
-            self.start(&["save", &found.uri]);
+    /// Saves or follows the row, or takes that back.
+    fn save_selected(&mut self, armed: Option<&str>) {
+        let Some(found) = self.selected() else {
+            return;
+        };
+        match found.kind.as_str() {
+            "song" | "episode" | "album" | "podcast" | "book" => {}
+            // Removing your own playlist from the library is how Spotify deletes it.
+            "artist" | "playlist" => {
+                let says = format!("Press f again to follow or unfollow {}.", found.name);
+                if !self.confirmed(armed, &found.uri, &says) {
+                    return;
+                }
+            }
+            _ => return,
         }
+        self.start(&["save", &found.uri]);
     }
 
     fn queue_selected(&mut self) {

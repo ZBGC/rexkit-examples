@@ -342,7 +342,20 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             let path = format!("artists/{}/albums", id(uri));
             let query = format!("include_groups=album,single&limit={ARTIST_PAGE}&offset={offset}");
             let body = get(format!("{path}?{query}"))?;
-            Ok(library_page(&body, None, offset, ARTIST_PAGE))
+            let mut page = library_page(&body, None, offset, ARTIST_PAGE);
+            // The artist leads, to play or follow them from here.
+            if let Source::Artist { uri, name } = source {
+                if offset == 0 {
+                    let artist = Found {
+                        kind: "artist".to_owned(),
+                        name: name.clone(),
+                        uri: uri.clone(),
+                        ..Found::default()
+                    };
+                    page.rows.insert(0, artist);
+                }
+            }
+            Ok(page)
         }
     }
 }
