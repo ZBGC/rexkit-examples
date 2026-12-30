@@ -78,7 +78,7 @@ jobs:
       - name: Check each block in Rex
         shell: bash
         run: |
-          for block in chat review spotify usage; do
+          for block in chat jukebox review usage; do
             (cd "$block" && rexkit check)
           done
           for block in lua/*/; do

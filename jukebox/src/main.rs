@@ -1,4 +1,4 @@
-//! What Spotify is playing, in a Rex pane, with controls, search and lyrics.
+//! Jukebox: a terminal client for Spotify, in a Rex pane.
 //!
 //! The block plays no sound. It controls a device that does, such as the Spotify app, a tab with
 //! <https://open.spotify.com> or Spotify Soloist.
@@ -26,6 +26,7 @@ use rexkit_block::BlockLuaOptions;
 use std::{env, process::ExitCode, time::Duration};
 
 fn main() -> ExitCode {
+    store::migrate();
     let args: Vec<String> = env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words[..] {

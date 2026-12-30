@@ -22,8 +22,8 @@ pub(crate) fn now_ms() -> u64 {
         })
 }
 
-/// A file in the block's own folder, in `%APPDATA%` on Windows and `~/.config` elsewhere.
-pub(crate) fn path(name: &str) -> PathBuf {
+/// Where the block's folder is kept: `%APPDATA%` on Windows and `~/.config` elsewhere.
+fn base() -> PathBuf {
     let var = if cfg!(windows) {
         "APPDATA"
     } else {
@@ -34,8 +34,19 @@ pub(crate) fn path(name: &str) -> PathBuf {
         .map(PathBuf::from)
         .or_else(|| home_dir().map(|home| home.join(".config")))
         .unwrap_or_else(env::temp_dir)
-        .join("rexkit-spotify")
-        .join(name)
+}
+
+/// A file in the block's own folder.
+pub(crate) fn path(name: &str) -> PathBuf {
+    base().join("rexkit-jukebox").join(name)
+}
+
+/// Takes over the folder from the block's earlier name, so that the login stays.
+pub(crate) fn migrate() {
+    let (old, new) = (base().join("rexkit-spotify"), base().join("rexkit-jukebox"));
+    if old.is_dir() && !new.exists() {
+        let _ = fs::rename(old, new);
+    }
 }
 
 pub(crate) fn read<T: DeserializeOwned>(file: &Path) -> Option<T> {

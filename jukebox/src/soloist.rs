@@ -65,7 +65,7 @@ pub(crate) fn set_program(path: &str) -> Result<(), String> {
 
 fn program() -> Result<PathBuf, Error> {
     store::read(&store::path("soloist.json"))
-        .ok_or_else(|| Error::Other("Run: rexkit-spotify soloist PATH".to_owned()))
+        .ok_or_else(|| Error::Other("Run: rexkit-jukebox soloist PATH".to_owned()))
 }
 
 fn command(program: &PathBuf) -> Command {

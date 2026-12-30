@@ -13,7 +13,7 @@
 //! cover  tabs             TAB_ROW
 //! ```
 
-use super::{line, Spotify, View, GREEN};
+use super::{line, Spotify, View, ACCENT};
 use crate::{
     api::{Playback, Source},
     auth,
@@ -147,7 +147,7 @@ impl Spotify {
             left,
             1,
             &format!("{status} · Spotify"),
-            Style::plain().fg(GREEN),
+            Style::plain().fg(ACCENT),
         );
         let saved = self.report.saved.as_ref();
         let heart = if saved.is_some_and(|(uri, saved)| *saved && *uri == playback.uri) {
@@ -165,7 +165,7 @@ impl Spotify {
         line(frame, left, 3, &playback.artist, dim.clone());
         self.draw_progress(frame, left, playback);
         for (x, label, _) in buttons(playback.playing) {
-            frame.print_styled(indent + x, BUTTON_ROW, label, Style::plain().fg(GREEN));
+            frame.print_styled(indent + x, BUTTON_ROW, label, Style::plain().fg(ACCENT));
         }
         let shuffle = if playback.shuffle { "on" } else { "off" };
         let volume = playback
@@ -189,7 +189,7 @@ impl Spotify {
         let ratio = progress as f64 / playback.duration_ms.max(1) as f64;
         let (_, length) = bar_place(progress, playback.duration_ms, frame.width);
         let mut spans = vec![Span::styled(format!("{} ", clock(progress)), dim.clone())];
-        spans.extend(bar(ratio, usize::from(length), Style::plain().fg(GREEN)));
+        spans.extend(bar(ratio, usize::from(length), Style::plain().fg(ACCENT)));
         spans.push(Span::styled(
             format!(" {}", clock(playback.duration_ms)),
             dim,

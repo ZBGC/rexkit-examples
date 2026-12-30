@@ -41,7 +41,7 @@ cd rexkit-examples/lua/notes && rexkit install && rex block new local.notes.bloc
 | [Chat](chat) | A chat window for Claude Code, Codex and Antigravity, where you allow or deny what Claude wants to do | `cargo install rexkit-chat && rexkit-chat install` |
 | [Review](review) | Shows what an agent changed in each turn, with comments and undo | `cargo install rexkit-review && rexkit-review install` |
 | [Usage](usage) | Usage bars for Claude Code and Antigravity | `cargo install rexkit-usage && rexkit-usage install` |
-| [Spotify](spotify) | Shows and controls what Spotify is playing. Needs Premium | See [its README](spotify#set-up) |
+| [Jukebox](jukebox) | A terminal client for Spotify. Needs Premium | See [its README](jukebox#set-up) |
 
 After installing one, run `rex config reload`. They need Rex 1.1.0-preview.4 or later, and run on macOS, Linux, and Windows.
 

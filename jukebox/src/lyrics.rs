@@ -86,7 +86,7 @@ fn look_up(song: &Playback) -> Result<Vec<(Option<u64>, String)>, String> {
     let agent = api::agent()?;
     let request = agent.get(&url).set(
         "User-Agent",
-        concat!("rexkit-spotify/", env!("CARGO_PKG_VERSION")),
+        concat!("rexkit-jukebox/", env!("CARGO_PKG_VERSION")),
     );
     match request.call() {
         Ok(response) => {

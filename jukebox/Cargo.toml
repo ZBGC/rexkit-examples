@@ -1,6 +1,6 @@
 [package]
-name = "rexkit-spotify"
-description = "Rex block that shows and controls what Spotify is playing"
+name = "rexkit-jukebox"
+description = "Jukebox: a Rex block that is a terminal client for Spotify"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true

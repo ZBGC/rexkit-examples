@@ -1,8 +1,10 @@
-# rexkit-spotify
+# Jukebox
 
-A [Rex](https://www.superlogical.com/rex) block that shows what Spotify is playing, with buttons to play, pause and skip. It runs on macOS, Linux and Windows, and needs Rex 1.1.0-preview.4 or later.
+Jukebox is a Spotify client for [Rex](https://www.superlogical.com/rex): a block that plays, searches and manages your music from a terminal pane.
 
-The block plays no sound itself. It controls a device that does: the Spotify app, a tab with [the web player](https://open.spotify.com), a phone or a speaker.
+**Jukebox is not meant to replace Spotify.** It is a terminal-focused alternative for people who live in a terminal. It needs Spotify Premium, and it is not made or endorsed by Spotify. All music, podcasts, audiobooks, covers and information come from Spotify.
+
+It runs on macOS, Linux and Windows, and needs Rex 1.1.0-preview.4 or later. It plays no sound itself: a device does, such as the Spotify app, a tab with [the web player](https://open.spotify.com), a phone, a speaker or Spotify Soloist on this computer.
 
 ## Set up
 
@@ -15,11 +17,11 @@ You need Spotify Premium, and your own Spotify app:
 Then, from the top of this repository:
 
 ```bash
-cargo install --path spotify
-rexkit-spotify login CLIENT_ID
-rexkit-spotify install
+cargo install --path jukebox
+rexkit-jukebox login CLIENT_ID
+rexkit-jukebox install
 rex config reload
-rex block new dev.rexkit.spotify
+rex block new dev.rexkit.jukebox
 ```
 
 ## Use
@@ -53,16 +55,16 @@ While a pane is open, it asks Spotify what is playing every 10 seconds, or at th
 [Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist) is Spotify's own player without a window, for Linux, Apple Silicon Macs and x86_64 Windows. Download it, save your Soloist key with its `setup-api-key` command, and tell the block where it is:
 
 ```bash
-rexkit-spotify soloist PATH_TO_SOLOIST
-rexkit-spotify player soloist
+rexkit-jukebox soloist PATH_TO_SOLOIST
+rexkit-jukebox player soloist
 ```
 
-Or choose it for one pane: `rex block new dev.rexkit.spotify '{"player":"soloist"}'`. Then playing starts Soloist if it isn't running, and plays on this computer, as a device named Rex. The first time, pick Rex once in a Spotify app. `rexkit-spotify player app` goes back.
+Or choose it for one pane: `rex block new dev.rexkit.jukebox '{"player":"soloist"}'`. Then playing starts Soloist if it isn't running, and plays on this computer, as a device named Rex. The first time, pick Rex once in a Spotify app. `rexkit-jukebox player app` goes back.
 
 ## Lyrics
 
-Lyrics are off. They come from [LRCLIB](https://lrclib.net), which gets the title, artist, album and length of each song whose lyrics you look at. **Spotify's [Developer Policy](https://developer.spotify.com/personal/documentation/policy) (III.5) doesn't allow lyrics from another service, so Spotify may end your app's access.** To turn them on anyway: `rexkit-spotify lyrics on`.
+Lyrics are off. They come from [LRCLIB](https://lrclib.net), which gets the title, artist, album and length of each song whose lyrics you look at. **Spotify's [Developer Policy](https://developer.spotify.com/personal/documentation/policy) (III.5) doesn't allow lyrics from another service, so Spotify may end your app's access.** To turn them on anyway: `rexkit-jukebox lyrics on`.
 
 ## What it saves
 
-The tokens are in `tokens.json`, in `%APPDATA%\rexkit-spotify` on Windows and `~/.config/rexkit-spotify` elsewhere. The list on screen is kept there too. Anyone who can read it can control your playback. `rexkit-spotify logout` deletes it. Spotify ends a login after 6 months; then log in again.
+The tokens are in `tokens.json`, in `%APPDATA%\rexkit-jukebox` on Windows and `~/.config/rexkit-jukebox` elsewhere. The list on screen is kept there too. Anyone who can read it can control your playback. `rexkit-jukebox logout` deletes it. Spotify ends a login after 6 months; then log in again.

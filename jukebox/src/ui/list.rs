@@ -1,6 +1,6 @@
 //! Lists of things to play, and the search box above search results.
 
-use super::{line, Spotify, View, GREEN};
+use super::{line, Spotify, View, ACCENT};
 use crate::{
     api::{Found, Source},
     state::Listing,
@@ -134,7 +134,7 @@ impl Spotify {
                 format!("{kind:<9}{name} · {by}")
             };
             let style = if !self.screen.typing && index == self.screen.list.selected {
-                Style::plain().fg("#101216").bg(GREEN)
+                Style::plain().fg("#101216").bg(ACCENT)
             } else {
                 Style::plain()
             };
@@ -144,7 +144,7 @@ impl Spotify {
 
     /// The first line: the search box, or what the list is of.
     fn title(&self, listing: &Listing, cells: usize) -> Vec<Span> {
-        let green = Style::plain().fg(GREEN);
+        let green = Style::plain().fg(ACCENT);
         if self.screen.naming.is_some() {
             let mut title = vec![Span::styled("Playlist name: ", green)];
             let (rows, at) = self.screen.input.rows(cells.saturating_sub(15).max(1));

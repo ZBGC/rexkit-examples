@@ -30,7 +30,7 @@ const PAUSED_MS: u64 = 30_000;
 const IDLE_MS: u64 = 60_000;
 /// Never ask again sooner than this.
 const SOONEST_MS: u64 = 2000;
-const GREEN: &str = "#1db954";
+const ACCENT: &str = "#f5a623";
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum View {
@@ -186,14 +186,14 @@ impl RexBlock for Spotify {
             keys: None,
         };
         BlockSpec {
-            flavor: "dev.rexkit.spotify".to_owned(),
-            plugin_name: "rexkit_spotify".to_owned(),
-            action_name: "rexkit_spotify_open".to_owned(),
-            title: "Spotify".to_owned(),
+            flavor: "dev.rexkit.jukebox".to_owned(),
+            plugin_name: "rexkit_jukebox".to_owned(),
+            action_name: "rexkit_jukebox_open".to_owned(),
+            title: "Jukebox".to_owned(),
             category: "Media".to_owned(),
             keywords: "music player song podcast search lyrics".to_owned(),
             description: "See and control what Spotify is playing.".to_owned(),
-            binary_name: "rexkit-spotify".to_owned(),
+            binary_name: "rexkit-jukebox".to_owned(),
             daemon_args: Vec::new(),
             methods: vec![
                 method("toggle", "Play or pause."),
@@ -238,8 +238,8 @@ impl RexBlock for Spotify {
                 frame,
                 3,
                 5,
-                "rexkit-spotify login CLIENT_ID",
-                Style::plain().fg(GREEN),
+                "rexkit-jukebox login CLIENT_ID",
+                Style::plain().fg(ACCENT),
             );
             return;
         }

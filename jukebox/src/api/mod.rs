@@ -91,7 +91,7 @@ fn error(status: u16, retry_after: Option<u64>, body: &Value) -> Error {
     match status {
         // Logged in before the block asked for this.
         403 if message.contains("scope") => {
-            Error::Other("Log in again: rexkit-spotify login CLIENT_ID".to_owned())
+            Error::Other("Log in again: rexkit-jukebox login CLIENT_ID".to_owned())
         }
         429 => Error::Wait(retry_after.unwrap_or(30)),
         404 if reason == Some("NO_ACTIVE_DEVICE") => Error::NoDevice,
