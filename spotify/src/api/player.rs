@@ -17,6 +17,11 @@ pub(crate) struct Playback {
     pub(crate) device_id: String,
     pub(crate) uri: String,
     pub(crate) album: String,
+    #[serde(default)]
+    pub(crate) album_uri: String,
+    /// The first artist. Empty for an episode.
+    #[serde(default)]
+    pub(crate) artist_uri: String,
     /// `None` when the device can't change it.
     pub(crate) volume: Option<u8>,
     pub(crate) shuffle: bool,
@@ -56,6 +61,8 @@ fn parse(body: &Value) -> Option<Playback> {
         device_id: text(&body["device"]["id"]),
         uri: text(&item["uri"]),
         album: text(&item["album"]["name"]),
+        album_uri: text(&item["album"]["uri"]),
+        artist_uri: text(&item["artists"][0]["uri"]),
         volume: body["device"]["volume_percent"]
             .as_u64()
             .filter(|_| body["device"]["supports_volume"].as_bool() != Some(false))

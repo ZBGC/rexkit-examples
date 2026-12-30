@@ -8,6 +8,8 @@ use serde_json::Value;
 /// The most of each kind that Spotify gives for one search.
 const SEARCH_PAGE: u32 = 10;
 const LIBRARY_PAGE: u32 = 50;
+/// The most albums that Spotify gives at once for an artist.
+const ARTIST_PAGE: u32 = 10;
 
 /// Where a list comes from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,6 +19,15 @@ pub(crate) enum Source {
     Library,
     Liked,
     Playlist {
+        uri: String,
+        name: String,
+    },
+    Album {
+        uri: String,
+        name: String,
+    },
+    /// Their albums and singles.
+    Artist {
         uri: String,
         name: String,
     },
@@ -88,7 +99,7 @@ fn search_page(body: &Value, offset: u32) -> Page {
 }
 
 /// A page of the library. Songs are under `field`, inside each item.
-fn library_page(body: &Value, field: Option<&str>, offset: u32) -> Page {
+fn library_page(body: &Value, field: Option<&str>, offset: u32, size: u32) -> Page {
     let rows = body["items"]
         .as_array()
         .into_iter()
@@ -97,7 +108,7 @@ fn library_page(body: &Value, field: Option<&str>, offset: u32) -> Page {
         .collect();
     Page {
         rows,
-        next: body["next"].is_string().then_some(offset + LIBRARY_PAGE),
+        next: body["next"].is_string().then_some(offset + size),
     }
 }
 
@@ -119,7 +130,7 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
         }
         Source::Library => {
             let body = get(format!("me/playlists?limit={LIBRARY_PAGE}&offset={offset}"))?;
-            let mut page = library_page(&body, None, offset);
+            let mut page = library_page(&body, None, offset, LIBRARY_PAGE);
             if offset == 0 {
                 let liked = Found {
                     kind: "liked".to_owned(),
@@ -132,17 +143,33 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
         }
         Source::Liked => {
             let body = get(format!("me/tracks?limit={LIBRARY_PAGE}&offset={offset}"))?;
-            Ok(library_page(&body, Some("track"), offset))
+            Ok(library_page(&body, Some("track"), offset, LIBRARY_PAGE))
         }
         Source::Playlist { uri, .. } => {
             let path = format!("playlists/{}/items", id(uri));
             let body = get(format!("{path}?limit={LIBRARY_PAGE}&offset={offset}"))?;
-            let mut page = library_page(&body, Some("item"), offset);
+            let mut page = library_page(&body, Some("item"), offset, LIBRARY_PAGE);
             // A song plays within the playlist, not within its album.
             for row in &mut page.rows {
                 row.context = Some(uri.clone());
             }
             Ok(page)
+        }
+        Source::Album { uri, .. } => {
+            let path = format!("albums/{}/tracks", id(uri));
+            let body = get(format!("{path}?limit={LIBRARY_PAGE}&offset={offset}"))?;
+            let mut page = library_page(&body, None, offset, LIBRARY_PAGE);
+            // Spotify leaves the album out of its own songs.
+            for row in &mut page.rows {
+                row.context = Some(uri.clone());
+            }
+            Ok(page)
+        }
+        Source::Artist { uri, .. } => {
+            let path = format!("artists/{}/albums", id(uri));
+            let query = format!("include_groups=album,single&limit={ARTIST_PAGE}&offset={offset}");
+            let body = get(format!("{path}?{query}"))?;
+            Ok(library_page(&body, None, offset, ARTIST_PAGE))
         }
     }
 }
@@ -174,7 +201,7 @@ mod tests {
     fn reads_songs_from_a_playlist_page() {
         let song = json!({ "type": "track", "name": "S", "uri": "spotify:track:1" });
         let body = json!({ "next": null, "items": [{ "item": song }, { "item": null }] });
-        let page = library_page(&body, Some("item"), 50);
+        let page = library_page(&body, Some("item"), 50, LIBRARY_PAGE);
         assert_eq!((page.rows.len(), page.next), (1, None));
         assert_eq!(id("spotify:playlist:abc"), "abc");
     }

@@ -217,6 +217,8 @@ impl Spotify {
                 self.open(Source::Library);
             }
             "f" => self.save_current(),
+            "a" => self.open_album(),
+            "t" => self.open_artist(),
             "l" => self.show(View::Lyrics),
             _ => {}
         }
@@ -293,6 +295,41 @@ impl Spotify {
         {
             self.change(&["repeat", state], |now| state.clone_into(&mut now.repeat));
         }
+    }
+
+    fn open_album(&mut self) {
+        let Some(now) = self
+            .report
+            .playback
+            .as_ref()
+            .filter(|now| !now.album_uri.is_empty())
+        else {
+            return;
+        };
+        let source = Source::Album {
+            uri: now.album_uri.clone(),
+            name: now.album.clone(),
+        };
+        self.screen.trail.clear();
+        self.open(source);
+    }
+
+    fn open_artist(&mut self) {
+        let Some(now) = self
+            .report
+            .playback
+            .as_ref()
+            .filter(|now| !now.artist_uri.is_empty())
+        else {
+            return;
+        };
+        let name = now.artist.split(", ").next().unwrap_or_default().to_owned();
+        let source = Source::Artist {
+            uri: now.artist_uri.clone(),
+            name,
+        };
+        self.screen.trail.clear();
+        self.open(source);
     }
 
     fn save_current(&mut self) {

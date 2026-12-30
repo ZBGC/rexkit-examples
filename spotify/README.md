@@ -34,12 +34,13 @@ rex block new dev.rexkit.spotify
 | `d` | Move to the next device |
 | `/` | Search for songs, albums, artists and playlists |
 | `b` | Your library: Liked Songs and playlists |
+| `a`, `t` | Album, artist of the song |
 | `f` | Save or unsave the song |
 | `l` | Lyrics |
 | `o` | Open the song on the web |
 | `r` | Refresh |
 
-In a list, `enter` plays a song or opens a playlist, `p` plays the row, `e` adds a song to the queue, `f` saves or unsaves, and `esc` goes back. More results load as you reach the bottom. You can also click the buttons, the progress bar, a result and the device's name.
+In a list, `enter` plays a song or opens a playlist, album or artist, `p` plays the row, `e` adds a song to the queue, `f` saves or unsaves, and `esc` goes back. More results load as you reach the bottom. You can also click the buttons, the progress bar, a result and the device's name.
 
 In a pane 80 columns or wider, the cover is beside the player, drawn with colored characters.
 

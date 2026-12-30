@@ -134,7 +134,11 @@ impl Spotify {
         let name = match &listing.source {
             Some(Source::Library) => "Your library",
             Some(Source::Liked) => "Liked Songs",
-            Some(Source::Playlist { name, .. }) => name,
+            Some(
+                Source::Playlist { name, .. }
+                | Source::Album { name, .. }
+                | Source::Artist { name, .. },
+            ) => name,
             Some(Source::Search(_)) | None => {
                 let mut title = vec![Span::styled("Search: ", green)];
                 if self.screen.typing {
@@ -212,6 +216,14 @@ impl Spotify {
         match found.kind.as_str() {
             "liked" => self.open(Source::Liked),
             "playlist" => self.open(Source::Playlist {
+                uri: found.uri,
+                name: found.name,
+            }),
+            "album" => self.open(Source::Album {
+                uri: found.uri,
+                name: found.name,
+            }),
+            "artist" => self.open(Source::Artist {
                 uri: found.uri,
                 name: found.name,
             }),
