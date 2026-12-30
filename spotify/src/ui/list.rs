@@ -12,6 +12,8 @@ use rexkit_block::{
 
 /// The first row of the list.
 const ROWS_FROM: u16 = 4;
+/// Songs sent at once from Liked Songs. They have to fit on a command line.
+const LIKED_AT_ONCE: usize = 50;
 
 impl Spotify {
     /// How many rows fit.
@@ -23,7 +25,42 @@ impl Spotify {
     pub(super) fn search(&mut self) {
         self.show(View::List);
         self.screen.typing = true;
+        self.screen.trail.clear();
         Listing::default().save();
+    }
+
+    /// Shows `source`, and asks Spotify for its rows.
+    pub(super) fn open(&mut self, source: Source) {
+        self.show(View::List);
+        self.screen.trail.push(source);
+        self.load_top();
+    }
+
+    /// Loads the list that is last on the trail.
+    fn load_top(&mut self) {
+        let Some(source) = self.screen.trail.last().cloned() else {
+            return;
+        };
+        self.screen.list = List::default();
+        if let Source::Search(query) = &source {
+            self.screen.input.set(query.clone());
+        }
+        Listing {
+            source: Some(source.clone()),
+            ..Listing::default()
+        }
+        .save();
+        self.load_rows(&source, 0);
+    }
+
+    fn back(&mut self) {
+        self.screen.trail.pop();
+        if self.screen.trail.is_empty() || self.screen.typing {
+            self.screen.trail.clear();
+            self.show(View::Player);
+        } else {
+            self.load_top();
+        }
     }
 
     fn load_rows(&mut self, source: &Source, offset: u32) {
@@ -51,19 +88,11 @@ impl Spotify {
         let cells = usize::from(frame.width.saturating_sub(4));
         let listing = Listing::load();
 
-        let mut title = vec![Span::styled("Search: ", Style::plain().fg(GREEN))];
-        if self.screen.typing {
-            // Shows the row with the cursor, so a long search scrolls.
-            let (rows, at) = self.screen.input.rows(cells.saturating_sub(8).max(1));
-            title.extend(rows.into_iter().nth(at).unwrap_or_default());
-        } else {
-            title.push(Span::raw(self.screen.input.text()));
-        }
-        frame.print(3, 1, title);
+        frame.print(3, 1, self.title(&listing, cells));
         let help = if self.screen.typing {
             "enter to search · esc to go back"
         } else {
-            "enter plays · e adds to queue · / searches · esc goes back"
+            "enter opens · p plays · e queues · f saves · / searches · esc back"
         };
         line(frame, 3, 2, help, dim.clone());
 
@@ -75,6 +104,9 @@ impl Spotify {
                 ..
             } => problem,
             Listing { rows, .. } if rows.is_empty() => "Nothing here.",
+            Listing {
+                note: Some(note), ..
+            } => note,
             _ => "from Spotify",
         };
         line(frame, 3, 3, status, dim);
@@ -82,7 +114,11 @@ impl Spotify {
         let shown = self.screen.list.visible(listing.rows.len(), self.page());
         for (row, index) in (ROWS_FROM..).zip(shown) {
             let Found { kind, name, by, .. } = &listing.rows[index];
-            let text = format!("{kind:<9}{name} · {by}");
+            let text = if by.is_empty() {
+                format!("{kind:<9}{name}")
+            } else {
+                format!("{kind:<9}{name} · {by}")
+            };
             let style = if !self.screen.typing && index == self.screen.list.selected {
                 Style::plain().fg("#101216").bg(GREEN)
             } else {
@@ -92,9 +128,31 @@ impl Spotify {
         }
     }
 
+    /// The first line: the search box, or what the list is of.
+    fn title(&self, listing: &Listing, cells: usize) -> Vec<Span> {
+        let green = Style::plain().fg(GREEN);
+        let name = match &listing.source {
+            Some(Source::Library) => "Your library",
+            Some(Source::Liked) => "Liked Songs",
+            Some(Source::Playlist { name, .. }) => name,
+            Some(Source::Search(_)) | None => {
+                let mut title = vec![Span::styled("Search: ", green)];
+                if self.screen.typing {
+                    // Shows the row with the cursor, so a long search scrolls.
+                    let (rows, at) = self.screen.input.rows(cells.saturating_sub(8).max(1));
+                    title.extend(rows.into_iter().nth(at).unwrap_or_default());
+                } else {
+                    title.push(Span::raw(self.screen.input.text()));
+                }
+                return title;
+            }
+        };
+        vec![Span::styled(truncate(name, cells), green)]
+    }
+
     pub(super) fn list_key(&mut self, event: &KeyEvent) {
         match event.key.as_str() {
-            "Esc" => self.show(View::Player),
+            "Esc" => self.back(),
             "Enter" if self.screen.typing => self.submit_search(),
             "Down" if self.screen.typing => self.screen.typing = false,
             _ if self.screen.typing => {
@@ -102,7 +160,9 @@ impl Spotify {
             }
             "/" => self.screen.typing = true,
             "Enter" => self.choose(),
+            "p" => self.play_selected(),
             "e" => self.queue_selected(),
+            "f" => self.save_selected(),
             _ => {
                 let listing = Listing::load();
                 let (count, page) = (listing.rows.len(), self.page());
@@ -144,12 +204,51 @@ impl Spotify {
         Listing::load().rows.get(self.screen.list.selected).cloned()
     }
 
-    /// Does what a row is for.
+    /// Opens what holds songs, and plays a song.
     fn choose(&mut self) {
-        if let Some(found) = self.selected() {
-            let context = found.context.unwrap_or_default();
-            self.start_playing(&["start", &found.uri, &context]);
-            self.show(View::Player);
+        let Some(found) = self.selected() else {
+            return;
+        };
+        match found.kind.as_str() {
+            "liked" => self.open(Source::Liked),
+            "playlist" => self.open(Source::Playlist {
+                uri: found.uri,
+                name: found.name,
+            }),
+            _ => self.play_selected(),
+        }
+    }
+
+    /// Plays the row, whatever it is.
+    fn play_selected(&mut self) {
+        let listing = Listing::load();
+        let Some(found) = listing.rows.get(self.screen.list.selected) else {
+            return;
+        };
+        if found.kind == "liked" {
+            // Spotify can't play Liked Songs by name, so open it to play its songs.
+            return self.open(Source::Liked);
+        }
+        if listing.source == Some(Source::Liked) {
+            // These have no playlist to go on in, so send the ones after it too.
+            let uris: Vec<&str> = listing.rows[self.screen.list.selected..]
+                .iter()
+                .take(LIKED_AT_ONCE)
+                .map(|row| row.uri.as_str())
+                .collect();
+            self.start_playing(&["songs", &uris.join(",")]);
+        } else {
+            let context = found.context.as_deref().unwrap_or_default();
+            self.start_playing(&["start", &found.uri, context]);
+        }
+        self.screen.trail.clear();
+        self.show(View::Player);
+    }
+
+    fn save_selected(&mut self) {
+        let row = self.selected();
+        if let Some(found) = row.filter(|row| row.kind == "song" || row.kind == "album") {
+            self.start(&["save", &found.uri]);
         }
     }
 

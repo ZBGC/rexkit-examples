@@ -7,8 +7,10 @@
 mod catalog;
 mod player;
 
-pub(crate) use catalog::{list, Found, Page, Source};
-pub(crate) use player::{control, device_named, next_device, play, playback, start, Playback};
+pub(crate) use catalog::{is_saved, list, toggle_saved, Found, Page, Source};
+pub(crate) use player::{
+    control, device_named, next_device, play, play_songs, playback, start, Playback,
+};
 
 use crate::auth;
 use serde_json::Value;
@@ -83,7 +85,12 @@ fn error(status: u16, retry_after: Option<u64>, body: &Value) -> Error {
     let reason = body["error"]["reason"]
         .as_str()
         .or_else(|| body["reason"].as_str());
+    let message = body["error"]["message"].as_str().unwrap_or_default();
     match status {
+        // Logged in before the block asked for this.
+        403 if message.contains("scope") => {
+            Error::Other("Log in again: rexkit-spotify login CLIENT_ID".to_owned())
+        }
         429 => Error::Wait(retry_after.unwrap_or(30)),
         404 if reason == Some("NO_ACTIVE_DEVICE") => Error::NoDevice,
         _ => Error::Other(

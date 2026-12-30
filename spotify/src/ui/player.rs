@@ -10,12 +10,12 @@
 //! cover  shuffle, repeat
 //! cover  device           DEVICE_ROW
 //! cover
-//! cover  search, lyrics   TAB_ROW
+//! cover  tabs             TAB_ROW
 //! ```
 
 use super::{line, Spotify, View, GREEN};
 use crate::{
-    api::Playback,
+    api::{Playback, Source},
     auth,
     cover::{self, Cover},
     store::now_ms,
@@ -34,7 +34,11 @@ const COVER_FROM_WIDTH: u16 = 80;
 const SEEK_MS: u64 = 10_000;
 const VOLUME_STEP: i8 = 10;
 /// The tabs, each with its column, counted from where the player starts.
-const TABS: [(u16, &str, &str); 2] = [(3, "[ search / ]", "/"), (17, "[ lyrics l ]", "l")];
+const TABS: [(u16, &str, &str); 3] = [
+    (3, "[ search / ]", "/"),
+    (17, "[ library b ]", "b"),
+    (32, "[ lyrics l ]", "l"),
+];
 
 /// The buttons, each with its column and the command that it runs.
 const fn buttons(playing: bool) -> [(u16, &'static str, &'static str); 3] {
@@ -144,7 +148,19 @@ impl Spotify {
             &format!("{status} · Spotify"),
             Style::plain().fg(GREEN),
         );
-        line(frame, left, 2, &playback.title, Style::plain().bold());
+        let saved = self.report.saved.as_ref();
+        let heart = if saved.is_some_and(|(uri, saved)| *saved && *uri == playback.uri) {
+            " ♥"
+        } else {
+            ""
+        };
+        line(
+            frame,
+            left,
+            2,
+            &format!("{}{heart}", playback.title),
+            Style::plain().bold(),
+        );
         line(frame, left, 3, &playback.artist, dim.clone());
         self.draw_progress(frame, left, playback);
         for (x, label, _) in buttons(playback.playing) {
@@ -196,6 +212,11 @@ impl Spotify {
             "r" => self.command("poll"),
             "o" => self.open_on_web(),
             "/" => self.search(),
+            "b" => {
+                self.screen.trail.clear();
+                self.open(Source::Library);
+            }
+            "f" => self.save_current(),
             "l" => self.show(View::Lyrics),
             _ => {}
         }
@@ -274,6 +295,12 @@ impl Spotify {
         }
     }
 
+    fn save_current(&mut self) {
+        if let Some(uri) = self.report.playback.as_ref().map(|now| now.uri.clone()) {
+            self.start(&["save", &uri]);
+        }
+    }
+
     fn open_on_web(&mut self) {
         let uri = self
             .report
@@ -296,7 +323,7 @@ mod tests {
         assert_eq!(clicked(&buttons(true), 13), Some("pause"));
         assert_eq!(clicked(&buttons(false), 13), Some("play"));
         assert_eq!(clicked(&buttons(false), 12), None);
-        assert_eq!(clicked(&TABS, 17), Some("l"));
+        assert_eq!(clicked(&TABS, 17), Some("b"));
     }
 
     #[test]

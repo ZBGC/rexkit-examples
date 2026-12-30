@@ -1,4 +1,4 @@
-//! Lists of things to play: search results, for one.
+//! Lists of things to play (search results, the library), and saving to the library.
 
 use super::{send, Error, API};
 use crate::auth;
@@ -7,17 +7,25 @@ use serde_json::Value;
 
 /// The most of each kind that Spotify gives for one search.
 const SEARCH_PAGE: u32 = 10;
+const LIBRARY_PAGE: u32 = 50;
 
 /// Where a list comes from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Source {
     Search(String),
+    /// Liked Songs, then the playlists.
+    Library,
+    Liked,
+    Playlist {
+        uri: String,
+        name: String,
+    },
 }
 
 /// A row of a list.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Found {
-    /// `song`, `album`, `artist` or `playlist`.
+    /// `song`, `album`, `artist`, `playlist` or `liked`.
     pub(crate) kind: String,
     pub(crate) name: String,
     /// The artists, or the owner of a playlist.
@@ -79,6 +87,25 @@ fn search_page(body: &Value, offset: u32) -> Page {
     }
 }
 
+/// A page of the library. Songs are under `field`, inside each item.
+fn library_page(body: &Value, field: Option<&str>, offset: u32) -> Page {
+    let rows = body["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| row(field.map_or(item, |field| &item[field])))
+        .collect();
+    Page {
+        rows,
+        next: body["next"].is_string().then_some(offset + LIBRARY_PAGE),
+    }
+}
+
+/// The ID in a URI such as `spotify:album:abc`.
+fn id(uri: &str) -> String {
+    auth::encode(uri.rsplit(':').next().unwrap_or_default())
+}
+
 /// The rows of `source` from `offset` on.
 pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
     let get = |path: String| send("GET", &format!("{API}/{path}"), None);
@@ -90,13 +117,67 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             ))?;
             Ok(search_page(&body, offset))
         }
+        Source::Library => {
+            let body = get(format!("me/playlists?limit={LIBRARY_PAGE}&offset={offset}"))?;
+            let mut page = library_page(&body, None, offset);
+            if offset == 0 {
+                let liked = Found {
+                    kind: "liked".to_owned(),
+                    name: "Liked Songs".to_owned(),
+                    ..Found::default()
+                };
+                page.rows.insert(0, liked);
+            }
+            Ok(page)
+        }
+        Source::Liked => {
+            let body = get(format!("me/tracks?limit={LIBRARY_PAGE}&offset={offset}"))?;
+            Ok(library_page(&body, Some("track"), offset))
+        }
+        Source::Playlist { uri, .. } => {
+            let path = format!("playlists/{}/items", id(uri));
+            let body = get(format!("{path}?limit={LIBRARY_PAGE}&offset={offset}"))?;
+            let mut page = library_page(&body, Some("item"), offset);
+            // A song plays within the playlist, not within its album.
+            for row in &mut page.rows {
+                row.context = Some(uri.clone());
+            }
+            Ok(page)
+        }
     }
+}
+
+/// Whether a song or album is in the library.
+pub(crate) fn is_saved(uri: &str) -> Result<bool, Error> {
+    let url = format!("{API}/me/library/contains?uris={}", auth::encode(uri));
+    Ok(send("GET", &url, None)?[0].as_bool().unwrap_or_default())
+}
+
+/// Saves to the library, or removes what is there. `true` if it saved.
+pub(crate) fn toggle_saved(uri: &str) -> Result<bool, Error> {
+    let save = !is_saved(uri)?;
+    let method = if save { "PUT" } else { "DELETE" };
+    send(
+        method,
+        &format!("{API}/me/library?uris={}", auth::encode(uri)),
+        None,
+    )?;
+    Ok(save)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn reads_songs_from_a_playlist_page() {
+        let song = json!({ "type": "track", "name": "S", "uri": "spotify:track:1" });
+        let body = json!({ "next": null, "items": [{ "item": song }, { "item": null }] });
+        let page = library_page(&body, Some("item"), 50);
+        assert_eq!((page.rows.len(), page.next), (1, None));
+        assert_eq!(id("spotify:playlist:abc"), "abc");
+    }
 
     #[test]
     fn reads_search_results_and_knows_if_there_are_more() {

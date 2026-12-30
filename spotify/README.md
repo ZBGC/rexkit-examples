@@ -33,11 +33,13 @@ rex block new dev.rexkit.spotify
 | `s`, `x` | Shuffle, repeat |
 | `d` | Move to the next device |
 | `/` | Search for songs, albums, artists and playlists |
+| `b` | Your library: Liked Songs and playlists |
+| `f` | Save or unsave the song |
 | `l` | Lyrics |
 | `o` | Open the song on the web |
 | `r` | Refresh |
 
-In a search, `enter` plays the result, `e` adds a song to the queue, and `esc` goes back. More results load as you reach the bottom. You can also click the buttons, the progress bar, a result and the device's name.
+In a list, `enter` plays a song or opens a playlist, `p` plays the row, `e` adds a song to the queue, `f` saves or unsaves, and `esc` goes back. More results load as you reach the bottom. You can also click the buttons, the progress bar, a result and the device's name.
 
 In a pane 80 columns or wider, the cover is beside the player, drawn with colored characters.
 
@@ -60,4 +62,4 @@ Lyrics are off. They come from [LRCLIB](https://lrclib.net), which gets the titl
 
 ## What it saves
 
-The tokens are in `tokens.json`, in `%APPDATA%\rexkit-spotify` on Windows and `~/.config/rexkit-spotify` elsewhere. Anyone who can read it can control your playback. `rexkit-spotify logout` deletes it. Spotify ends a login after 6 months; then log in again.
+The tokens are in `tokens.json`, in `%APPDATA%\rexkit-spotify` on Windows and `~/.config/rexkit-spotify` elsewhere. The list on screen is kept there too. Anyone who can read it can control your playback. `rexkit-spotify logout` deletes it. Spotify ends a login after 6 months; then log in again.

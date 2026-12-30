@@ -15,6 +15,9 @@ pub(crate) struct Report {
     pub(crate) playback: Option<Playback>,
     pub(crate) fetched_at_ms: u64,
     pub(crate) problem: Option<String>,
+    /// Whether the song with this URI is in the library.
+    #[serde(default)]
+    pub(crate) saved: Option<(String, bool)>,
     /// Spotify asked for no requests until then.
     pub(crate) wait_until_ms: u64,
 }
@@ -52,6 +55,9 @@ pub(crate) struct Listing {
     /// Rows are on their way.
     pub(crate) loading: bool,
     pub(crate) rows: Vec<Found>,
+    /// What a key just did, such as saving.
+    #[serde(default)]
+    pub(crate) note: Option<String>,
     /// Where the rows after these start, if there are more.
     pub(crate) next: Option<u32>,
     pub(crate) problem: Option<String>,

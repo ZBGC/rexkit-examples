@@ -8,7 +8,7 @@ mod lyrics;
 mod player;
 
 use crate::{
-    api::Playback,
+    api::{Playback, Source},
     auth, background,
     soloist::Player,
     state::Report,
@@ -43,6 +43,9 @@ struct Screen {
     /// Whether keys type a search, and not move through its results.
     typing: bool,
     list: List,
+    /// The lists opened on the way to this one, which is last.
+    #[serde(default)]
+    trail: Vec<Source>,
     /// From the options the pane was opened with.
     #[serde(default)]
     player: Option<Player>,

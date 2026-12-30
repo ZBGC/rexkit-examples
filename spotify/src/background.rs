@@ -32,6 +32,7 @@ pub(crate) fn run(words: &[&str]) -> bool {
         }
         ["poll"] => refresh(None),
         [ref command @ .., HERE] => return play_here(command),
+        ["save", uri] => save(uri),
         _ => {
             let Some(done) = change(words, None) else {
                 return false;
@@ -73,6 +74,7 @@ fn change(words: &[&str], device: Option<&str>) -> Option<Result<(), Error>> {
         ["start", uri, album] => {
             api::start(uri, Some(album).filter(|album| !album.is_empty()), device)
         }
+        ["songs", uris] => api::play_songs(&uris.split(',').collect::<Vec<_>>(), device),
         _ => api::control(words)?,
     })
 }
@@ -90,6 +92,7 @@ fn refresh(failed: Option<Error>) {
         Ok(playback) => {
             if let Some(song) = &playback {
                 cover::fetch(&song.image);
+                note_saved(&mut report, &song.uri);
             }
             report.playback = playback;
             report.fetched_at_ms = now_ms();
@@ -102,6 +105,37 @@ fn refresh(failed: Option<Error>) {
         }
     }
     report.save();
+}
+
+/// Asks once for each song whether it is in the library. Without permission, no heart shows.
+fn note_saved(report: &mut Report, uri: &str) {
+    if report.saved.as_ref().is_some_and(|(known, _)| known == uri) {
+        return;
+    }
+    if let Ok(saved) = api::is_saved(uri) {
+        report.saved = Some((uri.to_owned(), saved));
+    }
+}
+
+fn save(uri: &str) {
+    let done = api::toggle_saved(uri);
+    let mut report = Report::load();
+    let mut listing = Listing::load();
+    match done {
+        Ok(saved) => {
+            report.saved = report
+                .saved
+                .map(|old| if old.0 == uri { (old.0, saved) } else { old });
+            let word = if saved { "Saved to" } else { "Removed from" };
+            listing.note = Some(format!("{word} your library."));
+        }
+        Err(err) => {
+            report.problem = Some(err.to_string());
+            listing.note = Some(err.to_string());
+        }
+    }
+    report.save();
+    listing.save();
 }
 
 fn list(source: &Source, offset: u32) {

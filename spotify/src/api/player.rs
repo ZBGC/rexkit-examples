@@ -146,7 +146,8 @@ fn first_device() -> Result<String, Error> {
 
 /// What to send to play a search result. A song plays within its album, so music goes on after it.
 fn start_body(uri: &str, album_uri: Option<&str>) -> Value {
-    if !uri.starts_with("spotify:track:") {
+    let song = uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:");
+    if !song {
         return json!({ "context_uri": uri });
     }
     album_uri.map_or_else(
@@ -156,16 +157,24 @@ fn start_body(uri: &str, album_uri: Option<&str>) -> Value {
 }
 
 /// Plays a song, album, artist or playlist, on `device` if given.
-pub(crate) fn start(uri: &str, album_uri: Option<&str>, device: Option<&str>) -> Result<(), Error> {
-    let body = start_body(uri, album_uri);
+pub(crate) fn start(uri: &str, context: Option<&str>, device: Option<&str>) -> Result<(), Error> {
+    put_on(&start_body(uri, context), device)
+}
+
+/// Plays these songs, one after another.
+pub(crate) fn play_songs(uris: &[&str], device: Option<&str>) -> Result<(), Error> {
+    put_on(&json!({ "uris": uris }), device)
+}
+
+fn put_on(body: &Value, device: Option<&str>) -> Result<(), Error> {
     let on = |id: &str| {
         let url = format!("{API}/me/player/play?device_id={}", auth::encode(id));
-        send("PUT", &url, Some(&body)).map(drop)
+        send("PUT", &url, Some(body)).map(drop)
     };
     if let Some(id) = device {
         return on(id);
     }
-    match send("PUT", &format!("{API}/me/player/play"), Some(&body)) {
+    match send("PUT", &format!("{API}/me/player/play"), Some(body)) {
         Err(Error::NoDevice) => on(&first_device()?),
         other => other.map(drop),
     }
