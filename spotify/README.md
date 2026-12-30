@@ -45,7 +45,7 @@ In a list, `enter` plays a song or opens a playlist, album or artist, `p` plays 
 
 In a pane 80 columns or wider, the cover is beside the player, drawn with colored characters.
 
-It asks Spotify what is playing every 5 seconds while a pane is open.
+While a pane is open, it asks Spotify what is playing every 10 seconds, or at the end of the song, every 30 seconds when paused and every minute when there is nothing.
 
 ## Play on this computer without the Spotify app
 

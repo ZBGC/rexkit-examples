@@ -23,8 +23,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-/// Time between requests for what is playing. Spotify doesn't say what its limits are.
-const POLL_MS: u64 = 5000;
+/// Times between requests for what is playing. Spotify doesn't say what its limits are.
+const PLAYING_MS: u64 = 10_000;
+const PAUSED_MS: u64 = 30_000;
+const IDLE_MS: u64 = 60_000;
+/// Never ask again sooner than this.
+const SOONEST_MS: u64 = 2000;
 const GREEN: &str = "#1db954";
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +59,20 @@ struct Screen {
 fn line(frame: &mut Frame, x: u16, y: u16, text: &str, style: Style) {
     let room = usize::from(frame.width.saturating_sub(x + 1));
     frame.print_styled(x, y, truncate(text, room), style);
+}
+
+/// When to ask what is playing again, after asking at `asked`. While music plays, the answer is
+/// only news at the end of the song, or when another device changes something.
+fn due_at(report: &Report, asked: u64) -> u64 {
+    let Some(now) = &report.playback else {
+        return asked + IDLE_MS;
+    };
+    if !now.playing {
+        return asked + PAUSED_MS;
+    }
+    let left = now.duration_ms.saturating_sub(now.progress_ms);
+    let song_over = report.fetched_at_ms + left + 500;
+    song_over.clamp(asked + SOONEST_MS, asked + PLAYING_MS)
 }
 
 pub(crate) struct Spotify {
@@ -143,7 +161,7 @@ impl Spotify {
         // All panes share one stamp, so more panes don't mean more requests.
         let stamp = store::path("polled.json");
         let now = now_ms();
-        let due = now >= store::read::<u64>(&stamp).unwrap_or(0) + POLL_MS;
+        let due = now >= due_at(&self.report, store::read(&stamp).unwrap_or(0));
         if due && store::write(&stamp, &now).is_ok() {
             self.start(&["poll"]);
         }
@@ -274,5 +292,30 @@ impl RexBlock for Spotify {
             _ => return Err(format!("unknown method: {name}")),
         }
         Ok(json!({ "ok": true }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn asks_less_when_nothing_changes_and_at_the_end_of_a_song() {
+        let mut report = Report::default();
+        assert_eq!(due_at(&report, 100_000), 160_000);
+        report.playback = Some(Playback {
+            duration_ms: 200_000,
+            ..Playback::default()
+        });
+        assert_eq!(due_at(&report, 100_000), 130_000);
+        report.fetched_at_ms = 100_000;
+        if let Some(now) = &mut report.playback {
+            now.playing = true;
+        }
+        assert_eq!(due_at(&report, 100_000), 110_000);
+        if let Some(now) = &mut report.playback {
+            now.progress_ms = 196_000;
+        }
+        assert_eq!(due_at(&report, 100_000), 104_500);
     }
 }
