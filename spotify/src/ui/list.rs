@@ -134,6 +134,7 @@ impl Spotify {
         let name = match &listing.source {
             Some(Source::Library) => "Your library",
             Some(Source::Liked) => "Liked Songs",
+            Some(Source::Queue) => "Up next",
             Some(
                 Source::Playlist { name, .. }
                 | Source::Album { name, .. }

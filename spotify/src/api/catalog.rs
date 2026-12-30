@@ -1,4 +1,4 @@
-//! Lists of things to play (search results, the library), and saving to the library.
+//! Lists of things to play (search results, the library, the queue), and saving to the library.
 
 use super::{send, Error, API};
 use crate::auth;
@@ -18,6 +18,8 @@ pub(crate) enum Source {
     /// Liked Songs, then the playlists.
     Library,
     Liked,
+    /// What plays next.
+    Queue,
     Playlist {
         uri: String,
         name: String,
@@ -72,7 +74,7 @@ fn row(item: &Value) -> Option<Found> {
         artists.join(", ")
     };
     let kind = match item["type"].as_str()? {
-        "track" => "song",
+        "track" | "episode" => "song",
         other => other,
     };
     Some(Found {
@@ -117,6 +119,16 @@ fn id(uri: &str) -> String {
     auth::encode(uri.rsplit(':').next().unwrap_or_default())
 }
 
+fn queue_page(body: &Value) -> Page {
+    let rows = body["queue"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(row)
+        .collect();
+    Page { rows, next: None }
+}
+
 /// The rows of `source` from `offset` on.
 pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
     let get = |path: String| send("GET", &format!("{API}/{path}"), None);
@@ -141,6 +153,7 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             }
             Ok(page)
         }
+        Source::Queue => Ok(queue_page(&get("me/player/queue".to_owned())?)),
         Source::Liked => {
             let body = get(format!("me/tracks?limit={LIBRARY_PAGE}&offset={offset}"))?;
             Ok(library_page(&body, Some("track"), offset, LIBRARY_PAGE))

@@ -34,6 +34,7 @@ rex block new dev.rexkit.spotify
 | `d` | Move to the next device |
 | `/` | Search for songs, albums, artists and playlists |
 | `b` | Your library: Liked Songs and playlists |
+| `q` | The queue: what plays next |
 | `a`, `t` | Album, artist of the song |
 | `f` | Save or unsave the song |
 | `l` | Lyrics |

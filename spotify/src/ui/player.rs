@@ -34,10 +34,11 @@ const COVER_FROM_WIDTH: u16 = 80;
 const SEEK_MS: u64 = 10_000;
 const VOLUME_STEP: i8 = 10;
 /// The tabs, each with its column, counted from where the player starts.
-const TABS: [(u16, &str, &str); 3] = [
-    (3, "[ search / ]", "/"),
-    (17, "[ library b ]", "b"),
-    (32, "[ lyrics l ]", "l"),
+const TABS: [(u16, &str, &str); 4] = [
+    (3, "[/ find]", "/"),
+    (12, "[b library]", "b"),
+    (24, "[q queue]", "q"),
+    (34, "[l lyrics]", "l"),
 ];
 
 /// The buttons, each with its column and the command that it runs.
@@ -217,6 +218,10 @@ impl Spotify {
                 self.open(Source::Library);
             }
             "f" => self.save_current(),
+            "q" => {
+                self.screen.trail.clear();
+                self.open(Source::Queue);
+            }
             "a" => self.open_album(),
             "t" => self.open_artist(),
             "l" => self.show(View::Lyrics),
@@ -361,6 +366,7 @@ mod tests {
         assert_eq!(clicked(&buttons(false), 13), Some("play"));
         assert_eq!(clicked(&buttons(false), 12), None);
         assert_eq!(clicked(&TABS, 17), Some("b"));
+        assert_eq!(clicked(&TABS, 34), Some("l"));
     }
 
     #[test]
