@@ -81,6 +81,10 @@ fn change(words: &[&str], device: Option<&str>) -> Option<Result<(), Error>> {
         ["start", uri, album] => {
             api::start(uri, Some(album).filter(|album| !album.is_empty()), device)
         }
+        ["transfer", id] => {
+            let playing = Report::load().playback.is_none_or(|now| now.playing);
+            api::transfer(id, playing)
+        }
         ["songs", uris] => api::play_songs(&uris.split(',').collect::<Vec<_>>(), device),
         _ => api::control(words)?,
     })

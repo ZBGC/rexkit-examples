@@ -91,8 +91,14 @@ pub(crate) fn playback() -> Result<Option<Playback>, Error> {
     Ok(parse(&body))
 }
 
-/// The ID and name of each device that takes commands.
-fn devices() -> Result<Vec<(String, String)>, Error> {
+/// A device that takes commands.
+pub(crate) struct Device {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) active: bool,
+}
+
+pub(crate) fn devices() -> Result<Vec<Device>, Error> {
     let body = send("GET", &format!("{API}/me/player/devices"), None)?;
     Ok(body["devices"]
         .as_array()
@@ -100,8 +106,11 @@ fn devices() -> Result<Vec<(String, String)>, Error> {
         .flatten()
         .filter(|device| !device["is_restricted"].as_bool().unwrap_or_default())
         .filter_map(|device| {
-            let name = device["name"].as_str().unwrap_or_default();
-            Some((device["id"].as_str()?.to_owned(), name.to_owned()))
+            Some(Device {
+                id: device["id"].as_str()?.to_owned(),
+                name: device["name"].as_str().unwrap_or_default().to_owned(),
+                active: device["is_active"].as_bool().unwrap_or_default(),
+            })
         })
         .collect())
 }
@@ -109,8 +118,8 @@ fn devices() -> Result<Vec<(String, String)>, Error> {
 pub(crate) fn device_named(name: &str) -> Result<Option<String>, Error> {
     Ok(devices()?
         .into_iter()
-        .find(|(_, found)| found == name)
-        .map(|(id, _)| id))
+        .find(|device| device.name == name)
+        .map(|device| device.id))
 }
 
 /// The request for a command that needs no answer, such as `["seek", "1000"]`.
@@ -150,7 +159,7 @@ fn first_device() -> Result<String, Error> {
     devices()?
         .into_iter()
         .next()
-        .map(|(id, _)| id)
+        .map(|device| device.id)
         .ok_or(Error::NoDevice)
 }
 
@@ -190,7 +199,8 @@ fn put_on(body: &Value, device: Option<&str>) -> Result<(), Error> {
     }
 }
 
-fn transfer(id: &str, play: bool) -> Result<(), Error> {
+/// Moves playback to another device.
+pub(crate) fn transfer(id: &str, play: bool) -> Result<(), Error> {
     let body = json!({ "device_ids": [id], "play": play });
     send("PUT", &format!("{API}/me/player"), Some(&body)).map(drop)
 }
@@ -206,7 +216,7 @@ fn following<'a>(ids: &'a [String], current: &str) -> Option<&'a String> {
 
 /// Moves playback to the next device.
 pub(crate) fn next_device(current: &str, playing: bool) -> Result<(), Error> {
-    let ids: Vec<String> = devices()?.into_iter().map(|(id, _)| id).collect();
+    let ids: Vec<String> = devices()?.into_iter().map(|device| device.id).collect();
     transfer(following(&ids, current).ok_or(Error::NoDevice)?, playing)
 }
 

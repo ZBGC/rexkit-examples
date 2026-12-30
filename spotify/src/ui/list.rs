@@ -91,6 +91,8 @@ impl Spotify {
         frame.print(3, 1, self.title(&listing, cells));
         let help = if self.screen.typing {
             "enter to search · esc to go back"
+        } else if listing.source == Some(Source::Devices) {
+            "enter plays there · esc back"
         } else {
             "enter opens · p plays · e queues · f saves · / searches · esc back"
         };
@@ -135,6 +137,7 @@ impl Spotify {
             Some(Source::Library) => "Your library",
             Some(Source::Liked) => "Liked Songs",
             Some(Source::Queue) => "Up next",
+            Some(Source::Devices) => "Devices",
             Some(
                 Source::Playlist { name, .. }
                 | Source::Album { name, .. }
@@ -215,6 +218,7 @@ impl Spotify {
             return;
         };
         match found.kind.as_str() {
+            "device" => self.move_to(&found.uri),
             "liked" => self.open(Source::Liked),
             "playlist" => self.open(Source::Playlist {
                 uri: found.uri,
@@ -238,6 +242,9 @@ impl Spotify {
         let Some(found) = listing.rows.get(self.screen.list.selected) else {
             return;
         };
+        if found.kind == "device" {
+            return self.move_to(&found.uri);
+        }
         if found.kind == "liked" {
             // Spotify can't play Liked Songs by name, so open it to play its songs.
             return self.open(Source::Liked);
@@ -254,6 +261,12 @@ impl Spotify {
             let context = found.context.as_deref().unwrap_or_default();
             self.start_playing(&["start", &found.uri, context]);
         }
+        self.screen.trail.clear();
+        self.show(View::Player);
+    }
+
+    fn move_to(&mut self, device: &str) {
+        self.start(&["transfer", device]);
         self.screen.trail.clear();
         self.show(View::Player);
     }

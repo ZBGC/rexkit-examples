@@ -1,6 +1,6 @@
 //! Lists of things to play (search results, the library, the queue), and saving to the library.
 
-use super::{send, Error, API};
+use super::{player, send, Error, API};
 use crate::auth;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,6 +20,8 @@ pub(crate) enum Source {
     Liked,
     /// What plays next.
     Queue,
+    /// Where music can play.
+    Devices,
     Playlist {
         uri: String,
         name: String,
@@ -129,6 +131,21 @@ fn queue_page(body: &Value) -> Page {
     Page { rows, next: None }
 }
 
+/// Each device as a row, with its ID where a song has its URI.
+fn device_page() -> Result<Page, Error> {
+    let rows = player::devices()?
+        .into_iter()
+        .map(|device| Found {
+            kind: "device".to_owned(),
+            name: device.name,
+            by: if device.active { "playing here" } else { "" }.to_owned(),
+            uri: device.id,
+            context: None,
+        })
+        .collect();
+    Ok(Page { rows, next: None })
+}
+
 /// The rows of `source` from `offset` on.
 pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
     let get = |path: String| send("GET", &format!("{API}/{path}"), None);
@@ -153,6 +170,7 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             }
             Ok(page)
         }
+        Source::Devices => device_page(),
         Source::Queue => Ok(queue_page(&get("me/player/queue".to_owned())?)),
         Source::Liked => {
             let body = get(format!("me/tracks?limit={LIBRARY_PAGE}&offset={offset}"))?;

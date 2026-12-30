@@ -31,10 +31,10 @@ rex block new dev.rexkit.spotify
 | left, right | Back or forward 10 seconds |
 | up, down | Volume, on devices that allow it |
 | `s`, `x` | Shuffle, repeat |
-| `d` | Move to the next device |
 | `/` | Search for songs, albums, artists and playlists |
 | `b` | Your library: Liked Songs and playlists |
 | `q` | The queue: what plays next |
+| `d` | Devices: choose where it plays |
 | `a`, `t` | Album, artist of the song |
 | `f` | Save or unsave the song |
 | `l` | Lyrics |

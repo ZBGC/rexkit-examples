@@ -177,7 +177,7 @@ impl Spotify {
             frame,
             left,
             DEVICE_ROW,
-            &format!("on {} · d to switch", playback.device),
+            &format!("on {} · d for devices", playback.device),
             dim,
         );
     }
@@ -209,7 +209,10 @@ impl Spotify {
             "Down" | "-" => self.change_volume(-VOLUME_STEP),
             "s" => self.toggle_shuffle(),
             "x" => self.change_repeat(),
-            "d" => self.command("device"),
+            "d" => {
+                self.screen.trail.clear();
+                self.open(Source::Devices);
+            }
             "r" => self.command("poll"),
             "o" => self.open_on_web(),
             "/" => self.search(),
@@ -244,7 +247,7 @@ impl Spotify {
                     self.command(command);
                 }
             }
-            DEVICE_ROW => self.command("device"),
+            DEVICE_ROW => self.player_key("d"),
             TAB_ROW => {
                 // A tab does what its key does.
                 if let Some(key) = clicked(&TABS, column) {
