@@ -1,0 +1,251 @@
+//! The pane. It has three views, each in its own file with how it is drawn and used.
+
+// Clippy wants `pub`, which `unreachable_pub` rejects.
+#![allow(clippy::redundant_pub_crate)]
+
+mod lyrics;
+mod player;
+mod search;
+
+use crate::{
+    api::Playback,
+    auth,
+    state::Report,
+    store::{self, now_ms},
+};
+use rexkit_block::{
+    process::run_in_background,
+    widgets::{truncate, List, TextInput},
+    BlockMethodSpec, BlockSpec, Frame, KeyEvent, MouseEvent, RexBlock, Style,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+/// Time between requests for what is playing. Spotify doesn't say what its limits are.
+const POLL_MS: u64 = 5000;
+const GREEN: &str = "#1db954";
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum View {
+    #[default]
+    Player,
+    Search,
+    Lyrics,
+}
+
+/// What this pane is doing. Rex keeps it, because the program ends after each event.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Screen {
+    view: View,
+    input: TextInput,
+    /// Whether keys type a search, and not move through its results.
+    typing: bool,
+    list: List,
+}
+
+/// Prints text, cut off where the pane ends.
+fn line(frame: &mut Frame, x: u16, y: u16, text: &str, style: Style) {
+    let room = usize::from(frame.width.saturating_sub(x + 1));
+    frame.print_styled(x, y, truncate(text, room), style);
+}
+
+pub(crate) struct Spotify {
+    report: Report,
+    logged_in: bool,
+    screen: Screen,
+    size: (u16, u16),
+}
+
+impl Spotify {
+    pub(crate) fn load() -> Self {
+        Self {
+            report: Report::load(),
+            logged_in: auth::logged_in(),
+            screen: Screen::default(),
+            size: (80, 24),
+        }
+    }
+
+    fn show(&mut self, view: View) {
+        self.screen.view = view;
+        self.screen.typing = view == View::Search;
+        self.screen.list = List::default();
+        if view == View::Lyrics {
+            self.want_lyrics();
+        }
+    }
+
+    /// Starts a background process.
+    fn start(&mut self, words: &[&str]) {
+        if !self.logged_in {
+            return;
+        }
+        if let Err(err) = run_in_background(words) {
+            self.report.problem = Some(err.to_string());
+        }
+    }
+
+    /// Shows the result of a command at once, and sends it to Spotify in the background.
+    fn change(&mut self, words: &[&str], apply: impl FnOnce(&mut Playback)) {
+        let now = now_ms();
+        let progress = self.report.progress_ms(now);
+        if let Some(playback) = &mut self.report.playback {
+            playback.progress_ms = progress;
+            self.report.fetched_at_ms = now;
+            apply(playback);
+            self.report.save();
+        }
+        self.start(words);
+    }
+
+    fn command(&mut self, command: &str) {
+        match command {
+            "play" | "pause" => self.change(&[command], |now| now.playing = command == "play"),
+            _ => self.start(&[command]),
+        }
+    }
+
+    fn playing(&self) -> bool {
+        self.report
+            .playback
+            .as_ref()
+            .is_some_and(|playback| playback.playing)
+    }
+
+    fn toggle(&mut self) {
+        self.command(if self.playing() { "pause" } else { "play" });
+    }
+
+    /// Asks what is playing, if it's time to.
+    fn poll(&mut self) {
+        // All panes share one stamp, so more panes don't mean more requests.
+        let stamp = store::path("polled.json");
+        let now = now_ms();
+        let due = now >= store::read::<u64>(&stamp).unwrap_or(0) + POLL_MS;
+        if due && store::write(&stamp, &now).is_ok() {
+            self.start(&["poll"]);
+        }
+    }
+}
+
+impl RexBlock for Spotify {
+    fn spec(&self) -> BlockSpec {
+        // No keys here: a method's key would be taken from the search box.
+        let method = |name: &str, description: &str| BlockMethodSpec {
+            name: name.to_owned(),
+            description: description.to_owned(),
+            args: BTreeMap::new(),
+            keys: None,
+        };
+        BlockSpec {
+            flavor: "dev.rexkit.spotify".to_owned(),
+            plugin_name: "rexkit_spotify".to_owned(),
+            action_name: "rexkit_spotify_open".to_owned(),
+            title: "Spotify".to_owned(),
+            category: "Media".to_owned(),
+            keywords: "music player song podcast search lyrics".to_owned(),
+            description: "See and control what Spotify is playing.".to_owned(),
+            binary_name: "rexkit-spotify".to_owned(),
+            daemon_args: Vec::new(),
+            methods: vec![
+                method("toggle", "Play or pause."),
+                method("next", "Skip to the next one."),
+                method("previous", "Go back one."),
+                method("device", "Move to the next device."),
+            ],
+        }
+    }
+
+    fn on_init(&mut self, state: Option<Value>) {
+        if let Some(screen) = state.and_then(|state| serde_json::from_value(state).ok()) {
+            self.screen = screen;
+        }
+    }
+
+    fn save_state(&self) -> Option<Value> {
+        serde_json::to_value(&self.screen).ok()
+    }
+
+    fn on_resize(&mut self, width: u16, height: u16) {
+        self.size = (width, height);
+    }
+
+    fn render(&self, frame: &mut Frame) {
+        if !self.logged_in {
+            line(
+                frame,
+                3,
+                2,
+                "Not logged in to Spotify.",
+                Style::plain().bold(),
+            );
+            line(frame, 3, 4, "In a terminal, run:", Style::plain().dim());
+            line(
+                frame,
+                3,
+                5,
+                "rexkit-spotify login CLIENT_ID",
+                Style::plain().fg(GREEN),
+            );
+            return;
+        }
+        match self.screen.view {
+            View::Player => self.draw_player(frame),
+            View::Search => self.draw_search(frame),
+            View::Lyrics => self.draw_lyrics(frame),
+        }
+    }
+
+    fn on_tick(&mut self, _elapsed_ms: u64) {
+        if !self.logged_in || now_ms() < self.report.wait_until_ms {
+            return;
+        }
+        if self.screen.view == View::Lyrics {
+            self.want_lyrics();
+        }
+        self.poll();
+    }
+
+    fn on_key(&mut self, event: KeyEvent) {
+        if !self.logged_in {
+            return;
+        }
+        match self.screen.view {
+            // The search box takes Ctrl and Alt, to edit text.
+            View::Search => self.search_key(&event),
+            _ if event.ctrl || event.alt => {}
+            View::Player => self.player_key(&event.key),
+            View::Lyrics => self.lyrics_key(&event.key),
+        }
+    }
+
+    fn on_paste(&mut self, text: &str) {
+        if self.screen.view == View::Search && self.screen.typing {
+            self.screen.input.insert(&text.replace(['\r', '\n'], " "));
+        }
+    }
+
+    fn on_mouse(&mut self, event: MouseEvent) {
+        if !self.logged_in {
+            return;
+        }
+        match self.screen.view {
+            View::Player => self.player_mouse(&event),
+            View::Search => self.search_mouse(&event),
+            View::Lyrics => {}
+        }
+    }
+
+    fn on_method(&mut self, name: &str, _args: Value) -> Result<Value, String> {
+        if !self.logged_in {
+            return Err("not logged in".to_owned());
+        }
+        match name {
+            "toggle" => self.toggle(),
+            "next" | "previous" | "device" => self.command(name),
+            _ => return Err(format!("unknown method: {name}")),
+        }
+        Ok(json!({ "ok": true }))
+    }
+}

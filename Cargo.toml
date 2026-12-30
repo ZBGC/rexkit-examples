@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["chat", "review", "usage"]
+members = ["chat", "review", "spotify", "usage"]
 
 # Each block has its own version.
 [workspace.package]

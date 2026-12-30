@@ -1,0 +1,56 @@
+# rexkit-spotify
+
+A [Rex](https://www.superlogical.com/rex) block that shows what Spotify is playing, with buttons to play, pause and skip. It runs on macOS, Linux and Windows, and needs Rex 1.1.0-preview.4 or later.
+
+The block plays no sound itself. It controls a device that does: the Spotify app, a tab with [the web player](https://open.spotify.com), a phone or a speaker.
+
+## Set up
+
+You need Spotify Premium, and your own Spotify app:
+
+1. In [Spotify's dashboard](https://developer.spotify.com/dashboard), create an app for the **Web API**.
+2. Add the redirect URI `http://127.0.0.1:8888/callback`.
+3. Copy its **Client ID**. The block doesn't use the client secret.
+
+Then, from the top of this repository:
+
+```bash
+cargo install --path spotify
+rexkit-spotify login CLIENT_ID
+rexkit-spotify install
+rex config reload
+rex block new dev.rexkit.spotify
+```
+
+## Use
+
+| Key | What it does |
+| --- | --- |
+| `space` | Play or pause |
+| `n`, `p` | Next, previous |
+| left, right | Back or forward 10 seconds |
+| up, down | Volume, on devices that allow it |
+| `s`, `x` | Shuffle, repeat |
+| `d` | Move to the next device |
+| `/` | Search for songs, albums, artists and playlists |
+| `l` | Lyrics |
+| `o` | Open the song on the web |
+| `r` | Refresh |
+
+In a search, `enter` plays the result, `a` adds a song to the queue, and `esc` goes back. You can also click the buttons, the progress bar, a result and the device's name.
+
+In a pane 80 columns or wider, the cover is beside the player, drawn with colored characters.
+
+It asks Spotify what is playing every 5 seconds while a pane is open.
+
+## Play on this computer without the Spotify app
+
+[Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist) is Spotify's own player without a window, for Linux, Apple Silicon Macs and x86_64 Windows. It needs your own Soloist key and Premium. Start it, and it is one of the devices that `d` switches to.
+
+## Lyrics
+
+Lyrics are off. They come from [LRCLIB](https://lrclib.net), which gets the title, artist, album and length of each song whose lyrics you look at. **Spotify's [Developer Policy](https://developer.spotify.com/personal/documentation/policy) (III.5) doesn't allow lyrics from another service, so Spotify may end your app's access.** To turn them on anyway: `rexkit-spotify lyrics on`.
+
+## What it saves
+
+The tokens are in `tokens.json`, in `%APPDATA%\rexkit-spotify` on Windows and `~/.config/rexkit-spotify` elsewhere. Anyone who can read it can control your playback. `rexkit-spotify logout` deletes it. Spotify ends a login after 6 months; then log in again.
