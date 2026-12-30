@@ -108,7 +108,7 @@ impl Spotify {
     fn play_selected(&mut self) {
         if let Some(found) = Search::load().results.get(self.screen.list.selected) {
             let album = found.album_uri.as_deref().unwrap_or_default();
-            self.start(&["start", &found.uri, album]);
+            self.start_playing(&["start", &found.uri, album]);
             self.show(View::Player);
         }
     }

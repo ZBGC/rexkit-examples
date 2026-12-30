@@ -5,7 +5,7 @@
 
 use crate::{
     api::{self, Error},
-    cover, lyrics,
+    cover, lyrics, soloist,
     state::{Report, Search},
     store::now_ms,
 };
@@ -13,6 +13,9 @@ use std::{thread, time::Duration};
 
 /// Spotify takes a moment to do what it was told.
 const SETTLE: Duration = Duration::from_millis(500);
+
+/// Added to a command that plays music, to play it with Soloist.
+pub(crate) const HERE: &str = "--soloist";
 
 /// Does the work that `words` names. `false` if they name none.
 pub(crate) fn run(words: &[&str]) -> bool {
@@ -24,8 +27,9 @@ pub(crate) fn run(words: &[&str]) -> bool {
             }
         }
         ["poll"] => refresh(None),
+        [ref command @ .., HERE] => return play_here(command),
         _ => {
-            let Some(done) = change(words) else {
+            let Some(done) = change(words, None) else {
                 return false;
             };
             thread::sleep(SETTLE);
@@ -35,17 +39,36 @@ pub(crate) fn run(words: &[&str]) -> bool {
     true
 }
 
+/// Plays on this computer, and then waits for the Soloist that it had to start.
+fn play_here(words: &[&str]) -> bool {
+    let (done, child) = match soloist::device() {
+        Ok((id, child)) => match change(words, Some(&id)) {
+            Some(done) => (done, child),
+            None => return false,
+        },
+        Err(err) => (Err(err), None),
+    };
+    thread::sleep(SETTLE);
+    refresh(done.err());
+    if let Some(mut child) = child {
+        let _ = child.wait();
+    }
+    true
+}
+
 /// Tells Spotify to change something. `None` if `words` aren't a command.
-fn change(words: &[&str]) -> Option<Result<(), Error>> {
+fn change(words: &[&str], device: Option<&str>) -> Option<Result<(), Error>> {
     Some(match *words {
-        ["play"] => api::play(),
+        ["play"] => api::play(device),
         ["device"] => {
             let (current, playing) = Report::load()
                 .playback
                 .map_or_else(|| (String::new(), true), |now| (now.device_id, now.playing));
             api::next_device(&current, playing)
         }
-        ["start", uri, album] => api::start(uri, Some(album).filter(|album| !album.is_empty())),
+        ["start", uri, album] => {
+            api::start(uri, Some(album).filter(|album| !album.is_empty()), device)
+        }
         _ => api::control(words)?,
     })
 }

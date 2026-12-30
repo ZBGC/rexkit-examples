@@ -16,6 +16,7 @@ mod auth;
 mod background;
 mod cover;
 mod lyrics;
+mod soloist;
 mod state;
 mod store;
 mod ui;
@@ -38,6 +39,13 @@ fn main() -> ExitCode {
             let done = lyrics::set_enabled(switch == "on").map_err(|err| err.to_string());
             report(done, &format!("Lyrics are {switch}."))
         }
+        ["player", name] => {
+            let done = soloist::Player::parse(name)
+                .ok_or_else(|| "Choose app or soloist.".to_owned())
+                .and_then(soloist::Player::save);
+            report(done, &format!("Music plays with: {name}."))
+        }
+        ["soloist", path] => report(soloist::set_program(path), "Saved where Soloist is."),
         // Work that the pane starts in the background. Anything else is Rex's.
         _ if background::run(&words) => ExitCode::SUCCESS,
         _ => {

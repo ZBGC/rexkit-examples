@@ -45,7 +45,14 @@ It asks Spotify what is playing every 5 seconds while a pane is open.
 
 ## Play on this computer without the Spotify app
 
-[Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist) is Spotify's own player without a window, for Linux, Apple Silicon Macs and x86_64 Windows. It needs your own Soloist key and Premium. Start it, and it is one of the devices that `d` switches to.
+[Spotify Soloist](https://developer.spotify.com/personal/documentation/soloist) is Spotify's own player without a window, for Linux, Apple Silicon Macs and x86_64 Windows. Download it, save your Soloist key with its `setup-api-key` command, and tell the block where it is:
+
+```bash
+rexkit-spotify soloist PATH_TO_SOLOIST
+rexkit-spotify player soloist
+```
+
+Or choose it for one pane: `rex block new dev.rexkit.spotify '{"player":"soloist"}'`. Then playing starts Soloist if it isn't running, and plays on this computer, as a device named Rex. The first time, pick Rex once in a Spotify app. `rexkit-spotify player app` goes back.
 
 ## Lyrics
 

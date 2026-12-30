@@ -174,16 +174,26 @@ pub(crate) fn playback() -> Result<Option<Playback>, Error> {
     Ok(parse(&body))
 }
 
-/// The IDs of the devices that take commands.
-fn devices() -> Result<Vec<String>, Error> {
+/// The ID and name of each device that takes commands.
+fn devices() -> Result<Vec<(String, String)>, Error> {
     let body = send("GET", &format!("{PLAYER}/devices"), None)?;
     Ok(body["devices"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|device| !device["is_restricted"].as_bool().unwrap_or_default())
-        .filter_map(|device| device["id"].as_str().map(str::to_owned))
+        .filter_map(|device| {
+            let name = device["name"].as_str().unwrap_or_default();
+            Some((device["id"].as_str()?.to_owned(), name.to_owned()))
+        })
         .collect())
+}
+
+pub(crate) fn device_named(name: &str) -> Result<Option<String>, Error> {
+    Ok(devices()?
+        .into_iter()
+        .find(|(_, found)| found == name)
+        .map(|(id, _)| id))
 }
 
 /// The request for a command that needs no answer, such as `["seek", "1000"]`.
@@ -208,8 +218,11 @@ pub(crate) fn control(words: &[&str]) -> Option<Result<(), Error>> {
     Some(send(method, &url, None).map(drop))
 }
 
-/// Goes on with the music. With no active device, on the first one there is.
-pub(crate) fn play() -> Result<(), Error> {
+/// Goes on with the music, on `device`. With none given and none active, on the first there is.
+pub(crate) fn play(device: Option<&str>) -> Result<(), Error> {
+    if let Some(id) = device {
+        return transfer(id, true);
+    }
     match send("PUT", &format!("{PLAYER}/play"), None) {
         Err(Error::NoDevice) => transfer(&first_device()?, true),
         other => other.map(drop),
@@ -217,7 +230,11 @@ pub(crate) fn play() -> Result<(), Error> {
 }
 
 fn first_device() -> Result<String, Error> {
-    devices()?.into_iter().next().ok_or(Error::NoDevice)
+    devices()?
+        .into_iter()
+        .next()
+        .map(|(id, _)| id)
+        .ok_or(Error::NoDevice)
 }
 
 /// What to send to play a search result. A song plays within its album, so music goes on after it.
@@ -231,14 +248,18 @@ fn start_body(uri: &str, album_uri: Option<&str>) -> Value {
     )
 }
 
-/// Plays a song, album, artist or playlist.
-pub(crate) fn start(uri: &str, album_uri: Option<&str>) -> Result<(), Error> {
+/// Plays a song, album, artist or playlist, on `device` if given.
+pub(crate) fn start(uri: &str, album_uri: Option<&str>, device: Option<&str>) -> Result<(), Error> {
     let body = start_body(uri, album_uri);
+    let on = |id: &str| {
+        let url = format!("{PLAYER}/play?device_id={}", auth::encode(id));
+        send("PUT", &url, Some(&body)).map(drop)
+    };
+    if let Some(id) = device {
+        return on(id);
+    }
     match send("PUT", &format!("{PLAYER}/play"), Some(&body)) {
-        Err(Error::NoDevice) => {
-            let url = format!("{PLAYER}/play?device_id={}", auth::encode(&first_device()?));
-            send("PUT", &url, Some(&body)).map(drop)
-        }
+        Err(Error::NoDevice) => on(&first_device()?),
         other => other.map(drop),
     }
 }
@@ -306,7 +327,7 @@ fn following<'a>(ids: &'a [String], current: &str) -> Option<&'a String> {
 
 /// Moves playback to the next device.
 pub(crate) fn next_device(current: &str, playing: bool) -> Result<(), Error> {
-    let ids = devices()?;
+    let ids: Vec<String> = devices()?.into_iter().map(|(id, _)| id).collect();
     transfer(following(&ids, current).ok_or(Error::NoDevice)?, playing)
 }
 

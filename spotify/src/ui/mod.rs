@@ -9,7 +9,8 @@ mod search;
 
 use crate::{
     api::Playback,
-    auth,
+    auth, background,
+    soloist::Player,
     state::Report,
     store::{self, now_ms},
 };
@@ -42,6 +43,9 @@ struct Screen {
     /// Whether keys type a search, and not move through its results.
     typing: bool,
     list: List,
+    /// From the options the pane was opened with.
+    #[serde(default)]
+    player: Option<Player>,
 }
 
 /// Prints text, cut off where the pane ends.
@@ -99,8 +103,22 @@ impl Spotify {
         self.start(words);
     }
 
+    fn player(&self) -> Player {
+        self.screen.player.unwrap_or_else(Player::saved)
+    }
+
+    /// Starts a command that puts music on, with the player of this pane.
+    fn start_playing(&mut self, words: &[&str]) {
+        let mut words = words.to_vec();
+        if self.player() == Player::Soloist {
+            words.push(background::HERE);
+        }
+        self.start(&words);
+    }
+
     fn command(&mut self, command: &str) {
         match command {
+            "play" if self.player() == Player::Soloist => self.start_playing(&["play"]),
             "play" | "pause" => self.change(&[command], |now| now.playing = command == "play"),
             _ => self.start(&[command]),
         }
@@ -165,6 +183,12 @@ impl RexBlock for Spotify {
 
     fn save_state(&self) -> Option<Value> {
         serde_json::to_value(&self.screen).ok()
+    }
+
+    fn on_options(&mut self, options: Value) {
+        if let Some(player) = options["player"].as_str().and_then(Player::parse) {
+            self.screen.player = Some(player);
+        }
     }
 
     fn on_resize(&mut self, width: u16, height: u16) {
