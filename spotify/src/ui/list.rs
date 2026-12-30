@@ -143,12 +143,15 @@ impl Spotify {
             Some(Source::Recent) => "Recently played",
             Some(Source::TopSongs) => "Your top songs",
             Some(Source::TopArtists) => "Your top artists",
+            Some(Source::Episodes) => "Saved episodes",
+            Some(Source::Podcasts) => "Podcasts",
             Some(Source::Queue) => "Up next",
             Some(Source::Devices) => "Devices",
             Some(
                 Source::Playlist { name, .. }
                 | Source::Album { name, .. }
-                | Source::Artist { name, .. },
+                | Source::Artist { name, .. }
+                | Source::Podcast { name, .. },
             ) => name,
             Some(Source::Search(_)) | None => {
                 let mut title = vec![Span::styled("Search: ", green)];
@@ -241,6 +244,10 @@ impl Spotify {
                 uri: found.uri,
                 name: found.name,
             }),
+            "podcast" => self.open(Source::Podcast {
+                uri: found.uri,
+                name: found.name,
+            }),
             _ => self.play_selected(),
         }
     }
@@ -272,7 +279,8 @@ impl Spotify {
             self.start_playing(&["songs", &uris.join(",")]);
         } else {
             let context = found.context.as_deref().unwrap_or_default();
-            self.start_playing(&["start", &found.uri, context]);
+            let from = found.resume_ms.to_string();
+            self.start_playing(&["start", &found.uri, context, &from]);
         }
         self.screen.trail.clear();
         self.show(View::Player);
@@ -286,13 +294,15 @@ impl Spotify {
 
     fn save_selected(&mut self) {
         let row = self.selected();
-        if let Some(found) = row.filter(|row| row.kind == "song" || row.kind == "album") {
+        let saves = |kind: &str| matches!(kind, "song" | "episode" | "album" | "podcast");
+        if let Some(found) = row.filter(|row| saves(&row.kind)) {
             self.start(&["save", &found.uri]);
         }
     }
 
     fn queue_selected(&mut self) {
-        if let Some(song) = self.selected().filter(|found| found.kind == "song") {
+        let queues = |found: &Found| found.kind == "song" || found.kind == "episode";
+        if let Some(song) = self.selected().filter(queues) {
             self.start(&["queue", &song.uri]);
         }
     }

@@ -22,6 +22,13 @@ pub(crate) enum Source {
     Recent,
     TopSongs,
     TopArtists,
+    /// Saved podcast episodes.
+    Episodes,
+    Podcasts,
+    Podcast {
+        uri: String,
+        name: String,
+    },
     Liked,
     /// What plays next.
     Queue,
@@ -45,7 +52,7 @@ pub(crate) enum Source {
 /// A row of a list.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Found {
-    /// `song`, `album`, `artist`, `playlist`, `device`, or empty for a part of the library.
+    /// `song`, `episode`, `album`, `artist`, `playlist`, `podcast`, `device`, or empty for a part of the library.
     pub(crate) kind: String,
     pub(crate) name: String,
     /// The artists, or the owner of a playlist.
@@ -56,6 +63,9 @@ pub(crate) struct Found {
     /// The list that this row stands for.
     #[serde(default)]
     pub(crate) opens: Option<Source>,
+    /// Where an episode was left.
+    #[serde(default)]
+    pub(crate) resume_ms: u64,
 }
 
 /// The rows above the playlists.
@@ -67,6 +77,8 @@ fn library_parts() -> Vec<Found> {
         ("Recently played", Source::Recent),
         ("Your top songs", Source::TopSongs),
         ("Your top artists", Source::TopArtists),
+        ("Saved episodes", Source::Episodes),
+        ("Podcasts", Source::Podcasts),
     ]
     .into_iter()
     .map(|(name, source)| Found {
@@ -103,7 +115,8 @@ fn row(item: &Value) -> Option<Found> {
         artists.join(", ")
     };
     let kind = match item["type"].as_str()? {
-        "track" | "episode" => "song",
+        "track" => "song",
+        "show" => "podcast",
         other => other,
     };
     Some(Found {
@@ -113,11 +126,23 @@ fn row(item: &Value) -> Option<Found> {
         uri: uri.to_owned(),
         context: item["album"]["uri"].as_str().map(str::to_owned),
         opens: None,
+        // A finished one starts again.
+        resume_ms: item["resume_point"]["resume_position_ms"]
+            .as_u64()
+            .filter(|_| item["resume_point"]["fully_played"].as_bool() != Some(true))
+            .unwrap_or_default(),
     })
 }
 
 fn search_page(body: &Value, offset: u32) -> Page {
-    let groups = ["tracks", "albums", "artists", "playlists"];
+    let groups = [
+        "tracks",
+        "albums",
+        "artists",
+        "playlists",
+        "shows",
+        "episodes",
+    ];
     let rows = groups
         .iter()
         .flat_map(|group| body[group]["items"].as_array().into_iter().flatten())
@@ -170,6 +195,7 @@ fn device_page() -> Result<Page, Error> {
             uri: device.id,
             context: None,
             opens: None,
+            resume_ms: 0,
         })
         .collect();
     Ok(Page { rows, next: None })
@@ -214,7 +240,7 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
     match source {
         Source::Search(query) => {
             let body = get(format!(
-                "search?type=track,album,artist,playlist&limit={SEARCH_PAGE}&offset={offset}&q={}",
+                "search?type=track,album,artist,playlist,show,episode&limit={SEARCH_PAGE}&offset={offset}&q={}",
                 auth::encode(query)
             ))?;
             Ok(search_page(&body, offset))
@@ -247,6 +273,19 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             let body = get(format!(
                 "me/top/artists?limit={LIBRARY_PAGE}&offset={offset}"
             ))?;
+            Ok(library_page(&body, None, offset, LIBRARY_PAGE))
+        }
+        Source::Episodes => {
+            let body = get(format!("me/episodes?limit={LIBRARY_PAGE}&offset={offset}"))?;
+            Ok(library_page(&body, Some("episode"), offset, LIBRARY_PAGE))
+        }
+        Source::Podcasts => {
+            let body = get(format!("me/shows?limit={LIBRARY_PAGE}&offset={offset}"))?;
+            Ok(library_page(&body, Some("show"), offset, LIBRARY_PAGE))
+        }
+        Source::Podcast { uri, .. } => {
+            let path = format!("shows/{}/episodes", id(uri));
+            let body = get(format!("{path}?limit={LIBRARY_PAGE}&offset={offset}"))?;
             Ok(library_page(&body, None, offset, LIBRARY_PAGE))
         }
         Source::Liked => {

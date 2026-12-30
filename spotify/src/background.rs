@@ -78,9 +78,12 @@ fn change(words: &[&str], device: Option<&str>) -> Option<Result<(), Error>> {
                 .map_or_else(|| (String::new(), true), |now| (now.device_id, now.playing));
             api::next_device(&current, playing)
         }
-        ["start", uri, album] => {
-            api::start(uri, Some(album).filter(|album| !album.is_empty()), device)
-        }
+        ["start", uri, context, from] => api::start(
+            uri,
+            Some(context).filter(|context| !context.is_empty()),
+            from.parse().unwrap_or_default(),
+            device,
+        ),
         ["transfer", id] => {
             let playing = Report::load().playback.is_none_or(|now| now.playing);
             api::transfer(id, playing)

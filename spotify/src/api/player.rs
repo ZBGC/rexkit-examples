@@ -176,8 +176,17 @@ fn start_body(uri: &str, album_uri: Option<&str>) -> Value {
 }
 
 /// Plays a song, album, artist or playlist, on `device` if given.
-pub(crate) fn start(uri: &str, context: Option<&str>, device: Option<&str>) -> Result<(), Error> {
-    put_on(&start_body(uri, context), device)
+pub(crate) fn start(
+    uri: &str,
+    context: Option<&str>,
+    from_ms: u64,
+    device: Option<&str>,
+) -> Result<(), Error> {
+    let mut body = start_body(uri, context);
+    if from_ms > 0 {
+        body["position_ms"] = from_ms.into();
+    }
+    put_on(&body, device)
 }
 
 /// Plays these songs, one after another.
