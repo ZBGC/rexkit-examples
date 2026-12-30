@@ -32,7 +32,7 @@ rex block new dev.rexkit.spotify
 | up, down | Volume, on devices that allow it |
 | `s`, `x` | Shuffle, repeat |
 | `/` | Search for songs, albums, artists and playlists |
-| `b` | Your library: Liked Songs and playlists |
+| `b` | Your library: liked songs, albums, artists, recent and top, playlists |
 | `q` | The queue: what plays next |
 | `d` | Devices: choose where it plays |
 | `a`, `t` | Album, artist of the song |

@@ -15,8 +15,13 @@ const ARTIST_PAGE: u32 = 10;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Source {
     Search(String),
-    /// Liked Songs, then the playlists.
+    /// The parts of the library, then the playlists.
     Library,
+    SavedAlbums,
+    FollowedArtists,
+    Recent,
+    TopSongs,
+    TopArtists,
     Liked,
     /// What plays next.
     Queue,
@@ -40,7 +45,7 @@ pub(crate) enum Source {
 /// A row of a list.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Found {
-    /// `song`, `album`, `artist`, `playlist` or `liked`.
+    /// `song`, `album`, `artist`, `playlist`, `device`, or empty for a part of the library.
     pub(crate) kind: String,
     pub(crate) name: String,
     /// The artists, or the owner of a playlist.
@@ -48,6 +53,28 @@ pub(crate) struct Found {
     pub(crate) uri: String,
     /// What a song plays within, so that music goes on after it.
     pub(crate) context: Option<String>,
+    /// The list that this row stands for.
+    #[serde(default)]
+    pub(crate) opens: Option<Source>,
+}
+
+/// The rows above the playlists.
+fn library_parts() -> Vec<Found> {
+    [
+        ("Liked Songs", Source::Liked),
+        ("Saved albums", Source::SavedAlbums),
+        ("Followed artists", Source::FollowedArtists),
+        ("Recently played", Source::Recent),
+        ("Your top songs", Source::TopSongs),
+        ("Your top artists", Source::TopArtists),
+    ]
+    .into_iter()
+    .map(|(name, source)| Found {
+        name: name.to_owned(),
+        opens: Some(source),
+        ..Found::default()
+    })
+    .collect()
 }
 
 /// Some rows, and where the ones after them start.
@@ -85,6 +112,7 @@ fn row(item: &Value) -> Option<Found> {
         by,
         uri: uri.to_owned(),
         context: item["album"]["uri"].as_str().map(str::to_owned),
+        opens: None,
     })
 }
 
@@ -141,9 +169,43 @@ fn device_page() -> Result<Page, Error> {
             by: if device.active { "playing here" } else { "" }.to_owned(),
             uri: device.id,
             context: None,
+            opens: None,
         })
         .collect();
     Ok(Page { rows, next: None })
+}
+
+/// Spotify gives followed artists after the last one seen, not from a number, so get them all.
+fn followed_artists() -> Result<Page, Error> {
+    let mut rows = Vec::new();
+    let mut after = String::new();
+    // Stops after 500, in case Spotify never says that it is done.
+    for _ in 0..10 {
+        let url = format!("{API}/me/following?type=artist&limit={LIBRARY_PAGE}{after}");
+        let body = send("GET", &url, None)?;
+        let artists = &body["artists"];
+        rows.extend(
+            artists["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(row),
+        );
+        let Some(last) = artists["cursors"]["after"].as_str() else {
+            break;
+        };
+        after = format!("&after={}", auth::encode(last));
+    }
+    Ok(Page { rows, next: None })
+}
+
+/// What was played last, each song once.
+fn recent_page(body: &Value) -> Page {
+    let mut page = library_page(body, Some("track"), 0, LIBRARY_PAGE);
+    page.next = None;
+    let mut seen = std::collections::HashSet::new();
+    page.rows.retain(|row| seen.insert(row.uri.clone()));
+    page
 }
 
 /// The rows of `source` from `offset` on.
@@ -161,17 +223,32 @@ pub(crate) fn list(source: &Source, offset: u32) -> Result<Page, Error> {
             let body = get(format!("me/playlists?limit={LIBRARY_PAGE}&offset={offset}"))?;
             let mut page = library_page(&body, None, offset, LIBRARY_PAGE);
             if offset == 0 {
-                let liked = Found {
-                    kind: "liked".to_owned(),
-                    name: "Liked Songs".to_owned(),
-                    ..Found::default()
-                };
-                page.rows.insert(0, liked);
+                page.rows.splice(0..0, library_parts());
             }
             Ok(page)
         }
         Source::Devices => device_page(),
         Source::Queue => Ok(queue_page(&get("me/player/queue".to_owned())?)),
+        Source::SavedAlbums => {
+            let body = get(format!("me/albums?limit={LIBRARY_PAGE}&offset={offset}"))?;
+            Ok(library_page(&body, Some("album"), offset, LIBRARY_PAGE))
+        }
+        Source::FollowedArtists => followed_artists(),
+        Source::Recent => Ok(recent_page(&get(format!(
+            "me/player/recently-played?limit={LIBRARY_PAGE}"
+        ))?)),
+        Source::TopSongs => {
+            let body = get(format!(
+                "me/top/tracks?limit={LIBRARY_PAGE}&offset={offset}"
+            ))?;
+            Ok(library_page(&body, None, offset, LIBRARY_PAGE))
+        }
+        Source::TopArtists => {
+            let body = get(format!(
+                "me/top/artists?limit={LIBRARY_PAGE}&offset={offset}"
+            ))?;
+            Ok(library_page(&body, None, offset, LIBRARY_PAGE))
+        }
         Source::Liked => {
             let body = get(format!("me/tracks?limit={LIBRARY_PAGE}&offset={offset}"))?;
             Ok(library_page(&body, Some("track"), offset, LIBRARY_PAGE))
@@ -227,6 +304,13 @@ pub(crate) fn toggle_saved(uri: &str) -> Result<bool, Error> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn shows_a_song_played_twice_once() {
+        let song = json!({ "track": { "type": "track", "uri": "spotify:track:1" } });
+        let page = recent_page(&json!({ "next": "url", "items": [song, song] }));
+        assert_eq!((page.rows.len(), page.next), (1, None));
+    }
 
     #[test]
     fn reads_songs_from_a_playlist_page() {

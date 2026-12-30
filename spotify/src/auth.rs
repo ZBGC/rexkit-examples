@@ -21,7 +21,9 @@ use std::{
 /// Must be listed, exactly so, under "Redirect URIs" of the Spotify app.
 const REDIRECT: &str = "http://127.0.0.1:8888/callback";
 const SCOPES: &str = "user-read-playback-state user-modify-playback-state \
-    user-library-read user-library-modify playlist-read-private playlist-read-collaborative";
+    user-library-read user-library-modify playlist-read-private playlist-read-collaborative \
+    playlist-modify-private playlist-modify-public user-follow-read user-follow-modify \
+    user-read-recently-played user-top-read user-read-playback-position";
 const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 /// Refresh this long before the access token ends.

@@ -12,8 +12,8 @@ use rexkit_block::{
 
 /// The first row of the list.
 const ROWS_FROM: u16 = 4;
-/// Songs sent at once from Liked Songs. They have to fit on a command line.
-const LIKED_AT_ONCE: usize = 50;
+/// Songs sent at once from a list that isn't a playlist or album. They have to fit on a command line.
+const SENT_AT_ONCE: usize = 50;
 
 impl Spotify {
     /// How many rows fit.
@@ -116,7 +116,9 @@ impl Spotify {
         let shown = self.screen.list.visible(listing.rows.len(), self.page());
         for (row, index) in (ROWS_FROM..).zip(shown) {
             let Found { kind, name, by, .. } = &listing.rows[index];
-            let text = if by.is_empty() {
+            let text = if kind.is_empty() {
+                format!("▸ {name}")
+            } else if by.is_empty() {
                 format!("{kind:<9}{name}")
             } else {
                 format!("{kind:<9}{name} · {by}")
@@ -136,6 +138,11 @@ impl Spotify {
         let name = match &listing.source {
             Some(Source::Library) => "Your library",
             Some(Source::Liked) => "Liked Songs",
+            Some(Source::SavedAlbums) => "Saved albums",
+            Some(Source::FollowedArtists) => "Followed artists",
+            Some(Source::Recent) => "Recently played",
+            Some(Source::TopSongs) => "Your top songs",
+            Some(Source::TopArtists) => "Your top artists",
             Some(Source::Queue) => "Up next",
             Some(Source::Devices) => "Devices",
             Some(
@@ -217,9 +224,11 @@ impl Spotify {
         let Some(found) = self.selected() else {
             return;
         };
+        if let Some(source) = found.opens {
+            return self.open(source);
+        }
         match found.kind.as_str() {
             "device" => self.move_to(&found.uri),
-            "liked" => self.open(Source::Liked),
             "playlist" => self.open(Source::Playlist {
                 uri: found.uri,
                 name: found.name,
@@ -245,15 +254,19 @@ impl Spotify {
         if found.kind == "device" {
             return self.move_to(&found.uri);
         }
-        if found.kind == "liked" {
-            // Spotify can't play Liked Songs by name, so open it to play its songs.
-            return self.open(Source::Liked);
+        if let Some(source) = &found.opens {
+            // A part of the library can't be played by name, so open it to play what is in it.
+            return self.open(source.clone());
         }
-        if listing.source == Some(Source::Liked) {
+        let loose = matches!(
+            listing.source,
+            Some(Source::Liked | Source::Recent | Source::TopSongs)
+        );
+        if loose {
             // These have no playlist to go on in, so send the ones after it too.
             let uris: Vec<&str> = listing.rows[self.screen.list.selected..]
                 .iter()
-                .take(LIKED_AT_ONCE)
+                .take(SENT_AT_ONCE)
                 .map(|row| row.uri.as_str())
                 .collect();
             self.start_playing(&["songs", &uris.join(",")]);
