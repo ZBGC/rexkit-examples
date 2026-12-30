@@ -1867,6 +1867,18 @@ local function inside(node)
   return list
 end
 
+-- Notes what a part has now, for a key that comes before the block draws again, and tells the block.
+local function choose(self, node, i)
+  node.selected = i
+  if node.on_select then node.on_select(self, i, node.items[i]) end
+  self:redraw()
+end
+local function flip(self, node)
+  node.on = not node.on
+  if node.on_change then node.on_change(self, node.on) end
+  self:redraw()
+end
+
 -- Calls what the block gave a part, and shows what it changed.
 local function tell(self, run, ...)
   if run then run(self, ...) end
@@ -2160,12 +2172,12 @@ PARTS.switch = {
     local left = x + width - 42
     if node.on then ui.page:rect(left, y + 1, 42, 24, { fill = ui.colors.accent, radius = 12 }) else shade(ui, left, y + 1, 42, 24, ui.colors.lit, 12) end
     ui.page:circle(left + (node.on and 30 or 12), y + 13, 9, { fill = "#ffffff" })
-    press(ui, id, x, y, width, height, function(self) if node.on_change then node.on_change(self, not node.on) end end)
+    press(ui, id, x, y, width, height, function(self) flip(self, node) end)
   end,
   say = function(_, node, say)
-    say((node.on and "[x] " or "[ ] ") .. (node[1] or ""), function(self) if node.on_change then node.on_change(self, not node.on) end end, node)
+    say((node.on and "[x] " or "[ ] ") .. (node[1] or ""), function(self) flip(self, node) end, node)
   end,
-  key = function(self, node, key) if key == "enter" or key == "space" then tell(self, node.on_change, not node.on) return true end end,
+  key = function(self, node, key) if key == "enter" or key == "space" then flip(self, node) return true end end,
 }
 
 PARTS.tabs = {
@@ -2186,7 +2198,7 @@ PARTS.tabs = {
       local on = (node.selected or 1) == i
       if on then shade(ui, at, y + 2, each[i], height - 4, ui.colors.lit, height / 2 - 2) end
       ui.page:text(at + each[i] / 2, y + height / 2 + 4, one, { size = 12, weight = 600, fill = on and ui.colors.ink or ui.colors.soft, align = "center" })
-      press(ui, id, at, y - 3, each[i], height + 6, function(self) if node.on_select then node.on_select(self, i, one) end end)
+      press(ui, id, at, y - 3, each[i], height + 6, function(self) choose(self, node, i) end)
       at = at + each[i]
     end
   end,
@@ -2194,15 +2206,14 @@ PARTS.tabs = {
     local names = {}
     for i, one in ipairs(node.items) do names[i] = (node.selected or 1) == i and "<" .. one .. ">" or one end
     say(table.concat(names, " | "), function(self)
-      local to = (node.selected or 1) % #node.items + 1
-      if node.on_select then node.on_select(self, to, node.items[to]) end
+      choose(self, node, (node.selected or 1) % #node.items + 1)
     end, node)
   end,
   key = function(self, node, key)
     local by = ({ left = -1, right = 1 })[key]
     if not by then return end
     local to = (node.selected or 1) + by
-    if node.items[to] then tell(self, node.on_select, to, node.items[to]) end
+    if node.items[to] then choose(self, node, to) end
     return true
   end,
 }
@@ -2484,7 +2495,7 @@ local LIST = {
       end
       if node.on_select or node.on_open then
         press(ui, id, x, top, wide, tall, function(self)
-          if node.on_select and node.selected ~= i then node.on_select(self, i, item)
+          if node.on_select and node.selected ~= i then choose(self, node, i)
           elseif node.on_open then node.on_open(self, i, item) end
         end)
       end
@@ -2507,7 +2518,7 @@ local LIST = {
         text = (row.text or "") .. (row.value and "  " .. row.value or "") .. (row.note and " (" .. row.note .. ")" or "")
       end
       say((node.selected == i and "> " or "- ") .. text, (node.on_select or node.on_open) and function(self)
-        if node.on_select and node.selected ~= i then node.on_select(self, i, item) elseif node.on_open then node.on_open(self, i, item) end
+        if node.on_select and node.selected ~= i then choose(self, node, i) elseif node.on_open then node.on_open(self, i, item) end
       end)
     end
   end,
@@ -2516,7 +2527,7 @@ local LIST = {
     local by = ({ up = -1, down = 1, pageup = -at.shown, pagedown = at.shown, home = -#node.items, ["end"] = #node.items })[key]
     if by and node.on_select and #node.items > 0 then
       local to = math.max(1, math.min(#node.items, (node.selected or (by > 0 and 0 or 2)) + by))
-      if to ~= node.selected then tell(self, node.on_select, to, node.items[to]) end
+      if to ~= node.selected then choose(self, node, to) end
       return true
     elseif (key == "enter" or key == "space") and node.on_open and node.items[node.selected or 0] then
       tell(self, node.on_open, node.selected, node.items[node.selected])
