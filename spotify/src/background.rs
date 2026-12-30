@@ -4,9 +4,9 @@
 #![allow(clippy::redundant_pub_crate)]
 
 use crate::{
-    api::{self, Error},
+    api::{self, Error, Source},
     cover, lyrics, soloist,
-    state::{Report, Search},
+    state::{Listing, Report},
     store::now_ms,
 };
 use std::{thread, time::Duration};
@@ -20,7 +20,11 @@ pub(crate) const HERE: &str = "--soloist";
 /// Does the work that `words` names. `false` if they name none.
 pub(crate) fn run(words: &[&str]) -> bool {
     match *words {
-        ["search", query] => search(query),
+        ["list", source, offset] => {
+            if let (Ok(source), Ok(offset)) = (serde_json::from_str(source), offset.parse()) {
+                list(&source, offset);
+            }
+        }
         ["lyrics-fetch"] => {
             if let Some(song) = Report::load().playback {
                 lyrics::fetch(&song);
@@ -100,19 +104,12 @@ fn refresh(failed: Option<Error>) {
     report.save();
 }
 
-fn search(query: &str) {
-    let (results, problem) = match api::search(query) {
-        Ok(results) => (results, None),
-        Err(err) => (Vec::new(), Some(err.to_string())),
-    };
-    // A later search may have started meanwhile.
-    if Search::load().query == query {
-        Search {
-            query: query.to_owned(),
-            done: true,
-            results,
-            problem,
-        }
-        .save();
+fn list(source: &Source, offset: u32) {
+    let answer = api::list(source, offset).map_err(|err| err.to_string());
+    let mut listing = Listing::load();
+    // Another list may have been opened meanwhile.
+    if listing.source.as_ref() == Some(source) {
+        listing.add(answer);
+        listing.save();
     }
 }

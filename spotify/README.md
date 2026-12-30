@@ -37,7 +37,7 @@ rex block new dev.rexkit.spotify
 | `o` | Open the song on the web |
 | `r` | Refresh |
 
-In a search, `enter` plays the result, `a` adds a song to the queue, and `esc` goes back. You can also click the buttons, the progress bar, a result and the device's name.
+In a search, `enter` plays the result, `e` adds a song to the queue, and `esc` goes back. More results load as you reach the bottom. You can also click the buttons, the progress bar, a result and the device's name.
 
 In a pane 80 columns or wider, the cover is beside the player, drawn with colored characters.
 

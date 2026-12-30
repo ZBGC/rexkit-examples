@@ -1,15 +1,9 @@
-//! The parts of Spotify's Web API that control what is playing.
-//! <https://developer.spotify.com/documentation/web-api/reference/start-a-users-playback>
+//! What is playing, and the commands that change it.
 
-// Clippy wants `pub`, which `unreachable_pub` rejects.
-#![allow(clippy::redundant_pub_crate)]
-
+use super::{send, Error, API};
 use crate::auth;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{fmt, sync::Arc, time::Duration};
-
-const PLAYER: &str = "https://api.spotify.com/v1/me/player";
 
 /// What is playing, and where.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,97 +25,6 @@ pub(crate) struct Playback {
     /// The cover, at Spotify's smallest size.
     #[serde(default)]
     pub(crate) image: String,
-}
-
-/// Something that a search found.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Found {
-    /// `song`, `album`, `artist` or `playlist`.
-    pub(crate) kind: String,
-    pub(crate) name: String,
-    /// The artists, or the owner of a playlist.
-    pub(crate) by: String,
-    pub(crate) uri: String,
-    /// The album that a song is on.
-    pub(crate) album_uri: Option<String>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Error {
-    /// Too many requests. Wait this many seconds.
-    Wait(u64),
-    /// Nothing to play on.
-    NoDevice,
-    Other(String),
-}
-
-impl From<String> for Error {
-    fn from(message: String) -> Self {
-        Self::Other(message)
-    }
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Wait(seconds) => write!(out, "Spotify asks to wait {seconds}s."),
-            Self::NoDevice => out.write_str("No device. Press o to open the web player."),
-            Self::Other(message) => out.write_str(message),
-        }
-    }
-}
-
-pub(crate) fn agent() -> Result<ureq::Agent, String> {
-    let tls = native_tls::TlsConnector::new().map_err(|err| err.to_string())?;
-    Ok(ureq::AgentBuilder::new()
-        .tls_connector(Arc::new(tls))
-        .timeout(Duration::from_secs(10))
-        .build())
-}
-
-/// Sends a request. The answer is `Null` when there's nothing in it, as with HTTP 204.
-fn send(method: &str, url: &str, body: Option<&Value>) -> Result<Value, Error> {
-    let token = auth::access_token()?;
-    let request = agent()?
-        .request(method, url)
-        .set("Authorization", &format!("Bearer {token}"));
-    let response = match body {
-        Some(body) => request.send_json(body),
-        // Spotify refuses a `PUT` or `POST` that doesn't say how long it is.
-        None if method != "GET" => request.set("Content-Length", "0").call(),
-        None => request.call(),
-    };
-    match response {
-        Ok(response) => {
-            let text = response
-                .into_string()
-                .map_err(|err| Error::Other(err.to_string()))?;
-            Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
-        }
-        Err(ureq::Error::Status(status, response)) => {
-            let wait = response
-                .header("Retry-After")
-                .and_then(|text| text.parse().ok());
-            let body = response.into_json().unwrap_or(Value::Null);
-            Err(error(status, wait, &body))
-        }
-        Err(err) => Err(Error::Other(err.to_string())),
-    }
-}
-
-fn error(status: u16, retry_after: Option<u64>, body: &Value) -> Error {
-    let reason = body["error"]["reason"]
-        .as_str()
-        .or_else(|| body["reason"].as_str());
-    match status {
-        429 => Error::Wait(retry_after.unwrap_or(30)),
-        404 if reason == Some("NO_ACTIVE_DEVICE") => Error::NoDevice,
-        _ => Error::Other(
-            body["error"]["message"]
-                .as_str()
-                .map_or_else(|| format!("Spotify: HTTP {status}"), str::to_owned),
-        ),
-    }
 }
 
 /// `None` when nothing is playing anywhere.
@@ -170,13 +73,17 @@ fn parse(body: &Value) -> Option<Playback> {
 }
 
 pub(crate) fn playback() -> Result<Option<Playback>, Error> {
-    let body = send("GET", &format!("{PLAYER}?additional_types=episode"), None)?;
+    let body = send(
+        "GET",
+        &format!("{API}/me/player?additional_types=episode"),
+        None,
+    )?;
     Ok(parse(&body))
 }
 
 /// The ID and name of each device that takes commands.
 fn devices() -> Result<Vec<(String, String)>, Error> {
-    let body = send("GET", &format!("{PLAYER}/devices"), None)?;
+    let body = send("GET", &format!("{API}/me/player/devices"), None)?;
     Ok(body["devices"]
         .as_array()
         .into_iter()
@@ -198,11 +105,11 @@ pub(crate) fn device_named(name: &str) -> Result<Option<String>, Error> {
 
 /// The request for a command that needs no answer, such as `["seek", "1000"]`.
 fn request_for(words: &[&str]) -> Option<(&'static str, String)> {
-    let value = |name: &str, value: &str| format!("{PLAYER}/{name}={}", auth::encode(value));
+    let value = |name: &str, value: &str| format!("{API}/me/player/{name}={}", auth::encode(value));
     Some(match *words {
-        ["pause"] => ("PUT", format!("{PLAYER}/pause")),
-        ["next"] => ("POST", format!("{PLAYER}/next")),
-        ["previous"] => ("POST", format!("{PLAYER}/previous")),
+        ["pause"] => ("PUT", format!("{API}/me/player/pause")),
+        ["next"] => ("POST", format!("{API}/me/player/next")),
+        ["previous"] => ("POST", format!("{API}/me/player/previous")),
         ["seek", ms] => ("PUT", value("seek?position_ms", ms)),
         ["volume", percent] => ("PUT", value("volume?volume_percent", percent)),
         ["shuffle", on] => ("PUT", value("shuffle?state", on)),
@@ -223,7 +130,7 @@ pub(crate) fn play(device: Option<&str>) -> Result<(), Error> {
     if let Some(id) = device {
         return transfer(id, true);
     }
-    match send("PUT", &format!("{PLAYER}/play"), None) {
+    match send("PUT", &format!("{API}/me/player/play"), None) {
         Err(Error::NoDevice) => transfer(&first_device()?, true),
         other => other.map(drop),
     }
@@ -252,68 +159,21 @@ fn start_body(uri: &str, album_uri: Option<&str>) -> Value {
 pub(crate) fn start(uri: &str, album_uri: Option<&str>, device: Option<&str>) -> Result<(), Error> {
     let body = start_body(uri, album_uri);
     let on = |id: &str| {
-        let url = format!("{PLAYER}/play?device_id={}", auth::encode(id));
+        let url = format!("{API}/me/player/play?device_id={}", auth::encode(id));
         send("PUT", &url, Some(&body)).map(drop)
     };
     if let Some(id) = device {
         return on(id);
     }
-    match send("PUT", &format!("{PLAYER}/play"), Some(&body)) {
+    match send("PUT", &format!("{API}/me/player/play"), Some(&body)) {
         Err(Error::NoDevice) => on(&first_device()?),
         other => other.map(drop),
     }
 }
 
-/// Spotify allows at most 10 of each kind.
-pub(crate) fn search(query: &str) -> Result<Vec<Found>, Error> {
-    let url = format!(
-        "https://api.spotify.com/v1/search?type=track,album,artist,playlist&limit=5&q={}",
-        auth::encode(query)
-    );
-    Ok(found(&send("GET", &url, None)?))
-}
-
-fn found(body: &Value) -> Vec<Found> {
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-    let groups = [
-        ("tracks", "song"),
-        ("albums", "album"),
-        ("artists", "artist"),
-        ("playlists", "playlist"),
-    ];
-    let mut all = Vec::new();
-    for (group, kind) in groups {
-        // Spotify puts `null` where it may not show a playlist.
-        for item in body[group]["items"].as_array().into_iter().flatten() {
-            let Some(uri) = item["uri"].as_str() else {
-                continue;
-            };
-            let artists: Vec<&str> = item["artists"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|artist| artist["name"].as_str())
-                .collect();
-            let by = if artists.is_empty() {
-                text(&item["owner"]["display_name"])
-            } else {
-                artists.join(", ")
-            };
-            all.push(Found {
-                kind: kind.to_owned(),
-                name: text(&item["name"]),
-                by,
-                uri: uri.to_owned(),
-                album_uri: item["album"]["uri"].as_str().map(str::to_owned),
-            });
-        }
-    }
-    all
-}
-
 fn transfer(id: &str, play: bool) -> Result<(), Error> {
     let body = json!({ "device_ids": [id], "play": play });
-    send("PUT", PLAYER, Some(&body)).map(drop)
+    send("PUT", &format!("{API}/me/player"), Some(&body)).map(drop)
 }
 
 /// The device after `current`, going round.
@@ -350,17 +210,6 @@ mod tests {
     }
 
     #[test]
-    fn understands_errors() {
-        let none = json!({ "error": { "reason": "NO_ACTIVE_DEVICE", "message": "No device" } });
-        assert_eq!(error(404, None, &none), Error::NoDevice);
-        assert_eq!(error(429, Some(7), &Value::Null), Error::Wait(7));
-        assert_eq!(
-            error(500, None, &Value::Null),
-            Error::Other("Spotify: HTTP 500".to_owned())
-        );
-    }
-
-    #[test]
     fn a_song_plays_within_its_album() {
         let song = start_body("spotify:track:1", Some("spotify:album:2"));
         assert_eq!(song["context_uri"], "spotify:album:2");
@@ -376,34 +225,14 @@ mod tests {
     }
 
     #[test]
-    fn search_results_skip_hidden_playlists() {
-        let body = json!({
-            "tracks": { "items": [{ "name": "S", "uri": "spotify:track:1",
-                "artists": [{ "name": "A" }], "album": { "uri": "spotify:album:2" } }] },
-            "playlists": { "items": [null, { "name": "P", "uri": "spotify:playlist:3",
-                "owner": { "display_name": "O" } }] },
-        });
-        let all = found(&body);
-        assert_eq!(all.len(), 2);
-        assert_eq!(
-            (all[0].by.as_str(), all[0].album_uri.as_deref()),
-            ("A", Some("spotify:album:2"))
-        );
-        assert_eq!(
-            (all[1].kind.as_str(), all[1].by.as_str()),
-            ("playlist", "O")
-        );
-    }
-
-    #[test]
     fn commands_become_requests() {
         let url = |words: &[&str]| request_for(words).map(|(_, url)| url);
-        assert_eq!(url(&["pause"]), Some(format!("{PLAYER}/pause")));
+        assert_eq!(url(&["pause"]), Some(format!("{API}/me/player/pause")));
         assert_eq!(
             url(&["seek", "1000"]),
-            Some(format!("{PLAYER}/seek?position_ms=1000"))
+            Some(format!("{API}/me/player/seek?position_ms=1000"))
         );
-        let queued = format!("{PLAYER}/queue?uri=spotify%3Atrack%3A1");
+        let queued = format!("{API}/me/player/queue?uri=spotify%3Atrack%3A1");
         assert_eq!(url(&["queue", "spotify:track:1"]), Some(queued));
         assert_eq!(url(&["install"]), None);
     }

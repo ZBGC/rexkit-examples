@@ -3,9 +3,9 @@
 // Clippy wants `pub`, which `unreachable_pub` rejects.
 #![allow(clippy::redundant_pub_crate)]
 
+mod list;
 mod lyrics;
 mod player;
-mod search;
 
 use crate::{
     api::Playback,
@@ -31,7 +31,7 @@ const GREEN: &str = "#1db954";
 enum View {
     #[default]
     Player,
-    Search,
+    List,
     Lyrics,
 }
 
@@ -73,7 +73,7 @@ impl Spotify {
 
     fn show(&mut self, view: View) {
         self.screen.view = view;
-        self.screen.typing = view == View::Search;
+        self.screen.typing = false;
         self.screen.list = List::default();
         if view == View::Lyrics {
             self.want_lyrics();
@@ -216,7 +216,7 @@ impl RexBlock for Spotify {
         }
         match self.screen.view {
             View::Player => self.draw_player(frame),
-            View::Search => self.draw_search(frame),
+            View::List => self.draw_list(frame),
             View::Lyrics => self.draw_lyrics(frame),
         }
     }
@@ -237,7 +237,7 @@ impl RexBlock for Spotify {
         }
         match self.screen.view {
             // The search box takes Ctrl and Alt, to edit text.
-            View::Search => self.search_key(&event),
+            View::List => self.list_key(&event),
             _ if event.ctrl || event.alt => {}
             View::Player => self.player_key(&event.key),
             View::Lyrics => self.lyrics_key(&event.key),
@@ -245,7 +245,7 @@ impl RexBlock for Spotify {
     }
 
     fn on_paste(&mut self, text: &str) {
-        if self.screen.view == View::Search && self.screen.typing {
+        if self.screen.view == View::List && self.screen.typing {
             self.screen.input.insert(&text.replace(['\r', '\n'], " "));
         }
     }
@@ -256,7 +256,7 @@ impl RexBlock for Spotify {
         }
         match self.screen.view {
             View::Player => self.player_mouse(&event),
-            View::Search => self.search_mouse(&event),
+            View::List => self.list_mouse(&event),
             View::Lyrics => {}
         }
     }

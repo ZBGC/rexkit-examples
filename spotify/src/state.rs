@@ -4,7 +4,7 @@
 #![allow(clippy::redundant_pub_crate)]
 
 use crate::{
-    api::{Found, Playback},
+    api::{Found, Page, Playback, Source},
     store,
 };
 use serde::{Deserialize, Serialize};
@@ -45,30 +45,45 @@ impl Report {
     }
 }
 
-/// The last search.
+/// The list on screen.
 #[derive(Debug, Default, Serialize, Deserialize)]
-pub(crate) struct Search {
-    pub(crate) query: String,
-    /// `false` while Spotify hasn't answered.
-    pub(crate) done: bool,
-    pub(crate) results: Vec<Found>,
+pub(crate) struct Listing {
+    pub(crate) source: Option<Source>,
+    /// Rows are on their way.
+    pub(crate) loading: bool,
+    pub(crate) rows: Vec<Found>,
+    /// Where the rows after these start, if there are more.
+    pub(crate) next: Option<u32>,
     pub(crate) problem: Option<String>,
 }
 
-impl Search {
+impl Listing {
     pub(crate) fn load() -> Self {
-        store::read(&store::path("search.json")).unwrap_or_default()
+        store::read(&store::path("list.json")).unwrap_or_default()
     }
 
     pub(crate) fn save(&self) {
-        let _ = store::write(&store::path("search.json"), self);
+        let _ = store::write(&store::path("list.json"), self);
+    }
+
+    /// Adds what Spotify answered.
+    pub(crate) fn add(&mut self, answer: Result<Page, String>) {
+        self.loading = false;
+        match answer {
+            Ok(page) => {
+                self.rows.extend(page.rows);
+                self.next = page.next;
+                self.problem = None;
+            }
+            Err(problem) => self.problem = Some(problem),
+        }
     }
 }
 
 /// Clears what was saved about the account that logged out.
 pub(crate) fn forget() {
     Report::default().save();
-    Search::default().save();
+    Listing::default().save();
 }
 
 #[cfg(test)]

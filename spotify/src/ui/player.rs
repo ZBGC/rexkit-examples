@@ -34,10 +34,7 @@ const COVER_FROM_WIDTH: u16 = 80;
 const SEEK_MS: u64 = 10_000;
 const VOLUME_STEP: i8 = 10;
 /// The tabs, each with its column, counted from where the player starts.
-const TABS: [(u16, &str, View); 2] = [
-    (3, "[ search / ]", View::Search),
-    (17, "[ lyrics l ]", View::Lyrics),
-];
+const TABS: [(u16, &str, &str); 2] = [(3, "[ search / ]", "/"), (17, "[ lyrics l ]", "l")];
 
 /// The buttons, each with its column and the command that it runs.
 const fn buttons(playing: bool) -> [(u16, &'static str, &'static str); 3] {
@@ -198,7 +195,7 @@ impl Spotify {
             "d" => self.command("device"),
             "r" => self.command("poll"),
             "o" => self.open_on_web(),
-            "/" => self.show(View::Search),
+            "/" => self.search(),
             "l" => self.show(View::Lyrics),
             _ => {}
         }
@@ -221,8 +218,9 @@ impl Spotify {
             }
             DEVICE_ROW => self.command("device"),
             TAB_ROW => {
-                if let Some(view) = clicked(&TABS, column) {
-                    self.show(view);
+                // A tab does what its key does.
+                if let Some(key) = clicked(&TABS, column) {
+                    self.player_key(key);
                 }
             }
             _ => {}
@@ -298,7 +296,7 @@ mod tests {
         assert_eq!(clicked(&buttons(true), 13), Some("pause"));
         assert_eq!(clicked(&buttons(false), 13), Some("play"));
         assert_eq!(clicked(&buttons(false), 12), None);
-        assert_eq!(clicked(&TABS, 17), Some(View::Lyrics));
+        assert_eq!(clicked(&TABS, 17), Some("l"));
     }
 
     #[test]
