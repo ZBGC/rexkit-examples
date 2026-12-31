@@ -1,18 +1,19 @@
--- RexKit for blocks written in Lua. Version 9.
+-- RexKit for blocks written in Lua. Version 10.
 -- https://github.com/ZBGC/rexkit/blob/main/docs/lua-kit.md (MIT license)
 --
 -- Copy this file beside your block. It adds what Rex's own functions don't have: programs that
--- keep running and feed the block, slow work, pictures, ready-made parts, settings, and actions that blocks
--- can find in each other.
+-- keep running and feed the block, slow work, pictures, ready-made parts, settings, voice, questions to the user
+-- on any device, and actions that blocks can find in each other.
 --
 -- It runs in three places: in the block's plugin, in the configuration file, which has to start
 -- the background work, and with `rex do`, as that background work.
 ---@diagnostic disable
 
-local kit = { version = 9 }
+local kit = { version = 10 }
 local MODULE, SHARED = ...
 MODULE = MODULE or ""
 local ACTION = "rexkit_live_" .. MODULE:gsub("%.rexkit$", ""):gsub("[^%w_]", "_")
+local PROMPT = ACTION:gsub("^rexkit_live_", "rexkit_ask_")
 local WINDOWS = package.config:sub(1, 1) == "\\"
 local THIS_FILE = debug.getinfo(1, "S").source:gsub("^@", "")
 -- The configuration's directory, which has the directories of all blocks.
@@ -596,6 +597,18 @@ function kit.setup()
     args = { job = "string" },
     run = function(_, args) start_helper({ rexkit_job = rex.json.decode(args.job) }) end,
   }
+  -- Only an action can ask, and `kit.prompt` waits for it outside the block.
+  rex.action{
+    name = PROMPT,
+    title = "RexKit: Ask a Question for " .. MODULE:gsub("%.rexkit$", ""),
+    description = "A block does this itself when it has a question.",
+    args = { question = "string" },
+    run = function(_, args)
+      local question = rex.json.decode(args.question)
+      local answer, why, detail = (question.items and rex.ui.pick or rex.ui.input)(question)
+      return { answer = answer, why = why, detail = detail }
+    end,
+  }
 end
 
 -- Rex can open files in a block, drag them, and show pictures in it, but its Lua functions can't ask for
@@ -793,6 +806,25 @@ while (1) {
 }
 ]=]
 
+-- Windows has no Perl for the launcher, so `rexkit` does its work. Returns one that can, and Rex's path.
+local function picture_proxy()
+  local places, paths = { os.getenv("REXKIT_BIN") }, os.getenv("PATH") or ""
+  local installed = os.getenv("LOCALAPPDATA")
+  if installed then paths = installed .. "\\Programs\\rexkit;" .. paths end
+  for dir in paths:gmatch("[^;]+") do places[#places + 1] = dir:gsub('"', "") .. "\\rexkit.exe" end
+  for _, place in ipairs(places) do
+    local file = io.open(place, "rb")
+    if file then
+      file:close()
+      -- One that is too old fails.
+      local ran, found = pcall(rex.exec, { place, "__internal", "picture-proxy", "--check", "--rex", rex_program() },
+        { timeout = 5 })
+      local program = ran and found and found.code == 0 and found.stdout:match("^picture%-proxy 1\r?\n([^\r\n]+)")
+      if program then return place, program end
+    end
+  end
+end
+
 -- Whether the block in `text` has something that is drawn as a picture.
 local function shows_pictures(text)
   for _, one in ipairs{ "kit%.image%(", "kit%.play%(", "kit%.canvas%(", "kit%.show%(", "\n%s*ui%s*=[^=]", "\n%s*settings%s*=[^=]" } do
@@ -800,14 +832,19 @@ local function shows_pictures(text)
   end
 end
 
--- Like `rex.plugin`, for a block with `opens`, `drops`, `drags`, `kit.image`, `kit.play`, `kit.canvas`, `ui` or `settings`. Where that isn't possible,
--- such as on Windows or in a version of Rex that works differently, the block loads as always, without
--- them. Returns whether it is possible.
+-- Like `rex.plugin`, for a block with `opens`, `drops`, `drags`, `kit.image`, `kit.play`, `kit.canvas`, `ui` or `settings`.
+-- Where that isn't possible, such as in a version of Rex that works differently, the block loads as always, without them.
+-- On Windows only `kit.image` works, and only with `rexkit` installed. Returns whether all that the block has is possible.
 function kit.plugin(options)
   local root = ROOT
   local file = root .. "/" .. (options.module or ""):gsub("%.", "/") .. ".lua"
-  local source, can, program = io.open(file, "rb"), false, nil
-  if source and not WINDOWS then
+  local source, can, program, proxy = io.open(file, "rb"), false, nil, nil
+  if source and WINDOWS then
+    local text = source:read("*a") or ""
+    if text:find("kit%.image%(") then proxy, program = picture_proxy() end
+    -- Not for files and dragging, which the proxy doesn't add.
+    can = proxy and not (text:find("opens%s*=") or text:find("drops%s*=") or text:find("drags%s*="))
+  elseif source then
     -- The whole path, because a plugin has another PATH.
     local look = 'command -v "$1" && perl -MIO::Select -MIO::Socket::UNIX -MMIME::Base64 -MPOSIX -e 1 '
       .. '&& "$1" __internal lua-plugin --help'
@@ -817,7 +854,7 @@ function kit.plugin(options)
     can = program and help:find("--root ", 1, true) and help:find("--file ", 1, true)
       and help:find("--endpoint ", 1, true)
   end
-  if source and can then
+  if source and (can or proxy) then
     local mine, sum, images = {}, 0, ""
     for key, value in pairs(options) do mine[key] = value end
     -- Rex starts the plugin again when this changes. It follows Lua files only for `module`.
@@ -832,7 +869,8 @@ function kit.plugin(options)
     end
     mine.module, mine.env = nil, { REXKIT_SOURCE = tostring(sum) }
     for key, value in pairs(options.env or {}) do mine.env[key] = value end
-    mine.command = { "/usr/bin/env", "perl", "-e", LAUNCHER, program, root, file, images }
+    mine.command = proxy and { proxy, "__internal", "picture-proxy", "--rex", program, "--root", root, "--file", file }
+      or { "/usr/bin/env", "perl", "-e", LAUNCHER, program, root, file, images }
     options = mine
   end
   if source then source:close() end
@@ -1284,6 +1322,8 @@ function prepare(self, path, picture)
     if data then data:close() end
     if start == "\137PNG\r\n\26\n" then
       picture.png = path
+    elseif WINDOWS then
+      picture.error = NO_PICTURES -- converting needs programs that Windows doesn't have
     else
       picture.converting = true
       convert(self, path, picture)
@@ -1388,7 +1428,7 @@ i=0; while [ -f "$out$i.png" ]; do awk "BEGIN { print 1 / $fps }"; i=$((i + 1));
 -- `kit.image`. `at` can also have `fps` (12 unless you say so), `from` and `seconds` for the part to play (the
 -- first 10 seconds), `paused`, and `once = true` to stop at the end. It needs macOS, or `ffmpeg`.
 function kit.play(self, frame, path, at)
-  if not os.getenv("REXKIT_IMAGES") then return nil, NO_PICTURES end
+  if WINDOWS or not os.getenv("REXKIT_IMAGES") then return nil, NO_PICTURES end
   at = at or {}
   local x, y, width, height = space(frame, at)
   if width < 1 or height < 1 then return nil, "there is no space" end
@@ -1636,7 +1676,7 @@ sips -s format png $size "$1" --out "$2" >/dev/null && sips -c "$4" "$3" "$2" >/
 -- have no fill. nil takes it away. It's behind the next picture or canvas that changes, so it needs one.
 -- Returns whether it's there, and if not, why.
 function kit.background(self, frame, picture)
-  if not os.getenv("REXKIT_IMAGES") then return false, NO_PICTURES end
+  if WINDOWS or not os.getenv("REXKIT_IMAGES") then return false, NO_PICTURES end
   if not picture then self.cache.rexkit_behind, self.cache.rexkit_back = nil, nil return true end
   local size = cell(self)
   local columns, rows = frame.width, frame.height -- `frame` is only for now
@@ -1792,7 +1832,7 @@ function kit.canvas(self, frame, at)
     parts = {}, buttons = {}, shapes = {},
   }, Canvas)
   canvas.width, canvas.height = canvas.columns * 8, canvas.rows * 8 * size.tall / size.wide
-  if not os.getenv("REXKIT_IMAGES") then canvas.show = function() return nil, NO_PICTURES end end
+  if WINDOWS or not os.getenv("REXKIT_IMAGES") then canvas.show = function() return nil, NO_PICTURES end end
   if columns < 1 or rows < 1 then canvas.show = function() return nil, "there is no space" end end
   return canvas
 end
@@ -1827,18 +1867,18 @@ end
 -- behind the block, as much as `card`, `line` and `lit` say, so that Rex's own background shows.
 local COLORS = {
   dark = {
-    ink = "#ffffff", soft = "#a0a4ae", shade = "#ffffff", card = 0.06, line = 0.09, lit = 0.16, on_accent = "#ffffff",
+    ink = "#ffffff", soft = "#a0a4ae", panel = "#262931", shade = "#ffffff", card = 0.06, line = 0.09, lit = 0.16, on_accent = "#ffffff",
     blue = "#3987e5", green = "#199e70", amber = "#c98500", violet = "#9085e9", red = "#e66767", danger = "#c23f3f",
   },
   light = {
-    ink = "#16181d", soft = "#5b616e", shade = "#000000", card = 0.045, line = 0.08, lit = 0.13, on_accent = "#ffffff",
+    ink = "#16181d", soft = "#5b616e", panel = "#ffffff", shade = "#000000", card = 0.045, line = 0.08, lit = 0.13, on_accent = "#ffffff",
     blue = "#2a78d6", green = "#1baf7a", amber = "#eda100", violet = "#4a3aa7", red = "#e34948", danger = "#c23f3f",
   },
 }
 local SERIES = { "blue", "green", "amber", "violet", "red" }
 local my_colors
 
--- Returns the colors: `ink` and `soft` for text, `accent`, `blue`, `green`, `amber`, `violet`, `red`, and `shade`
+-- Returns the colors: `ink` and `soft` for text, `panel` for what is on top of the rest, `accent`, `blue`, `green`, `amber`, `violet`, `red`, and `shade`
 -- with the opacities `card`, `line` and `lit`.
 function kit.colors()
   if my_colors then return my_colors end
@@ -1855,6 +1895,16 @@ end
 
 kit.ui = {}
 local PARTS = {}
+local move_row -- defined with the mouse
+
+local function ui_state(self)
+  local state = self.cache.rexkit_ui
+  if not state then
+    state = { order = {}, rows = {}, areas = {}, moves = {}, scroll = 0, text = {}, edits = {}, read = {}, spots = {}, draws = 0 }
+    self.cache.rexkit_ui = state
+  end
+  return state
+end
 
 -- The parts in a part. `condition and ui.text{...}` leaves one out.
 local function inside(node)
@@ -1862,7 +1912,8 @@ local function inside(node)
   for i = 1, table.maxn(node) do
     local one = node[i]
     if type(one) == "string" or type(one) == "number" then one = kit.ui.text{ one } end
-    if one then list[#list + 1] = { node = one, index = i } end
+    -- A dialog isn't between the others.
+    if one and not (PARTS[one.is] or {}).floats then list[#list + 1] = { node = one, index = i } end
   end
   return list
 end
@@ -1924,15 +1975,20 @@ end
 local function put(ui, node, path, x, y, width, height)
   local id = node.id or path
   local part = PARTS[node.is]
-  if part.focus and part.focus(node) then
+  ui.ids[node] = id
+  if node.menu or part.focus and part.focus(node) then
     local order = ui.state.order
     order[#order + 1] = { id = id, node = node, top = y + ui.scroll, bottom = y + ui.scroll + height }
-    if ui.state.keyboard and ui.state.focus == id then
+    if (ui.state.keyboard and ui.state.focus == id or ui.state.typing == id) then
       ui.page:rect(x - 2, y - 2, width + 4, height + 4, { radius = part.radius or 10, stroke = ui.colors.accent, stroke_width = 2 })
     end
   end
   local pad = node.pad or 0
   part.draw(ui, node, x + pad, y + pad, width - pad * 2, height - pad * 2, id)
+  if node.menu or node.tip or node.drag ~= nil or node.on_drop or part == PARTS.menu or part == PARTS.select then
+    local spots = ui.state.spots
+    spots[#spots + 1] = { id = id, node = node, x = x, y = y, width = width, height = height }
+  end
 end
 
 -- A place to click, which also moves the focus there.
@@ -1981,8 +2037,17 @@ local function height_below(ui, node, width)
   return total + (node.gap or 12) * math.max(0, #list - 1)
 end
 
+-- What a part says as text. What can be done with its place goes along.
+local function speak(ui, node, say)
+  if not (node.menu or node.tip or node.drag ~= nil or node.on_drop) then return PARTS[node.is].say(ui, node, say) end
+  PARTS[node.is].say(ui, node, function(what, run, owner, under)
+    if type(what) == "table" then for _, one in ipairs(what) do one[4] = one[4] or node end end
+    say(what, run, owner, under or node)
+  end)
+end
+
 local function say_all(ui, node, say)
-  for _, one in ipairs(inside(node)) do PARTS[one.node.is].say(ui, one.node, say) end
+  for _, one in ipairs(inside(node)) do speak(ui, one.node, say) end
 end
 
 PARTS.column = { height = height_below, draw = put_below, say = say_all, fills = true }
@@ -1992,12 +2057,14 @@ local function say_row(ui, node, say)
   local lines, simple = {}, true
   for _, one in ipairs(inside(node)) do
     local mine = {}
-    PARTS[one.node.is].say(ui, one.node, function(...) mine[#mine + 1] = { ... } end)
-    for _, line in ipairs(mine) do lines[#lines + 1] = line end
+    speak(ui, one.node, function(...) mine[#mine + 1] = { ... } end)
     simple = simple and (#mine == 0 or #mine == 1 and type(mine[1][1]) ~= "number")
+    -- A row in this one is on the same line.
+    if #mine == 1 and type(mine[1][1]) == "table" then mine = mine[1][1] end
+    for _, line in ipairs(mine) do lines[#lines + 1] = line end
   end
   if simple and #lines > 0 then return say(lines) end
-  for _, line in ipairs(lines) do say(unpack(line, 1, 3)) end
+  for _, line in ipairs(lines) do say(unpack(line, 1, 4)) end
 end
 
 -- The parts of a row in lines, for when they don't fit beside each other.
@@ -2435,7 +2502,7 @@ end
 
 local LIST = {
   fills = true, radius = 12, list = true,
-  focus = function(node) return node.on_select or node.on_open end,
+  focus = function(node) return node.on_select or node.on_open or node.on_move end,
   height = function(_, node)
     return (node.grow and math.min(#node.items, 3) or #node.items == 0 and 1 or #node.items) * row_height(node) + head_height(node)
   end,
@@ -2444,7 +2511,7 @@ local LIST = {
     local shown = math.max(1, math.floor((height - head + 1) / tall))
     local first, widths = first_row(ui, node, id, shown), node.is == "table" and cell_widths(ui, node, width)
     local areas = ui.state.areas
-    areas[#areas + 1] = { x = x, y = y, width = width, height = height, id = id, count = #node.items }
+    areas[#areas + 1] = { x = x, y = y, width = width, height = height, id = id, count = #node.items, node = node, head = head, tall = tall }
     local function cells(list, top, o)
       local at = x + 10
       for i, wide in ipairs(widths) do
@@ -2505,7 +2572,7 @@ local LIST = {
       shade(ui, x + width - 4, y + head + room * (first - 1) / #node.items, 4, room * shown / #node.items, c.lit, 2)
     end
   end,
-  say = function(_, node, say)
+  say = function(ui, node, say)
     if node.header then say(table.concat(node.header, " | ")) end
     if #node.items == 0 then say(node.empty or "Nothing here") end
     for i, item in ipairs(node.items) do
@@ -2519,7 +2586,7 @@ local LIST = {
       end
       say((node.selected == i and "> " or "- ") .. text, (node.on_select or node.on_open) and function(self)
         if node.on_select and node.selected ~= i then choose(self, node, i) elseif node.on_open then node.on_open(self, i, item) end
-      end)
+      end, nil, (node.on_move or node.menu) and { list = node, index = i, id = ui.ids[node] } or nil)
     end
   end,
   key = function(self, node, key, state, id)
@@ -2529,6 +2596,9 @@ local LIST = {
       local to = math.max(1, math.min(#node.items, (node.selected or (by > 0 and 0 or 2)) + by))
       if to ~= node.selected then choose(self, node, to) end
       return true
+    elseif (key == "alt+up" or key == "alt+down") and node.on_move and node.selected then
+      move_row(self, node, node.selected, node.selected + (key == "alt+up" and -1 or 1))
+      return true
     elseif (key == "enter" or key == "space") and node.on_open and node.items[node.selected or 0] then
       tell(self, node.on_open, node.selected, node.items[node.selected])
       return true
@@ -2536,6 +2606,883 @@ local LIST = {
   end,
 }
 PARTS.list, PARTS.table = LIST, LIST
+
+---------------------------------------------------------------------------------------------------
+-- Parts that open, are typed in, or are dragged
+
+-- Moves to `id`, and gives it all keys from now on.
+local function start_typing(state, id) state.focus, state.typing = id, id end
+-- The part that gets the keys as they are typed, if it's still there.
+local function typing_in(state)
+  if not state.typing then return end
+  for _, one in ipairs(state.order) do if one.id == state.typing and PARTS[one.node.is].type then return one end end
+  state.typing = nil
+end
+
+-- One entry of a menu: a text, "-" for a line, or a table.
+local function entry_of(node, item)
+  if item == "-" then return { line = true } end
+  if node.is == "select" then return row_of(node, item) end
+  if type(item) ~= "table" then return { text = tostring(item) } end
+  return item.text and item or setmetatable({ text = item[1] or "" }, { __index = item })
+end
+-- What is open now: the `menu` of any part, or the items of a menu or a select.
+local function open_items(pop, node) return pop.context and node.menu or node.items or {} end
+local function open(state, id, node, at)
+  state.pop = { id = id, at = node.is == "select" and not at and node.selected or nil, first = 1, context = at and true, x = at and at.x, y = at and at.y }
+end
+local function toggle(self, id, node)
+  local state = self.cache.rexkit_ui
+  if state.pop and state.pop.id == id then state.pop = nil else open(state, id, node) end
+  self:redraw()
+end
+-- Does what an entry says, once.
+local function pick(self, node, i)
+  local state = self.cache.rexkit_ui
+  local pop = state.pop
+  local item = pop and open_items(pop, node)[i]
+  local entry = item and entry_of(pop.context and {} or node, item)
+  if not entry or entry.line or entry.off then return end
+  state.pop = nil
+  if node.is == "select" and not pop.context then return choose(self, node, i) end
+  if entry.on_press then entry.on_press(self) end
+  local run = pop.context and node.on_menu or not pop.context and node.on_select
+  tell(self, run, i, item)
+end
+
+local function opener_part(ui, node, x, y, width, height, id, text, soft)
+  shade(ui, x, y, width, height, ui.colors.lit, 8)
+  ui.page:text(x + 12, y + height / 2 + 4.5, text, { size = 13, weight = 500, fill = soft and ui.colors.soft or ui.colors.ink, width = width - 36 })
+  local right, middle = x + width - 20, y + height / 2
+  ui.page:svg(string.format('<path d="M %.1f %.1f l 4 4 l 4 -4" fill="none" stroke="%s" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+    right, middle - 2, ui.colors.soft))
+  press(ui, id, x, y, width, height, function(self) toggle(self, id, node) end)
+end
+local function open_with_keys(self, node, key, _, id)
+  if key == "enter" or key == "space" or key == "down" then toggle(self, id, node) return true end
+end
+
+PARTS.menu = {
+  radius = 10, focus = function(node) return not node.off end,
+  width = function(ui, node) return ui.page:measure(node[1] or "More", { size = 13, weight = 500 }) + 44 end,
+  height = function() return 32 end,
+  draw = function(ui, node, x, y, width, height, id) opener_part(ui, node, x, y, width, height, id, node[1] or "More") end,
+  say = function(ui, node, say) say("[ " .. (node[1] or "More") .. " v ]", function(self) toggle(self, ui.ids[node], node) end, node) end,
+  key = open_with_keys,
+}
+
+local function chosen(node)
+  local item = node.items[node.selected or 0]
+  return item ~= nil and (row_of(node, item).text or "") or nil
+end
+PARTS.select = {
+  radius = 10, focus = function() return true end,
+  height = function(_, node) return node.title and 54 or 32 end,
+  draw = function(ui, node, x, y, width, height, id)
+    if node.title then ui.page:text(x, y + 13, node.title, { size = 12, weight = 600, fill = ui.colors.soft, width = width }) end
+    local text = chosen(node)
+    opener_part(ui, node, x, y + height - 32, width, 32, id, text or node.placeholder or "Choose", not text)
+  end,
+  say = function(ui, node, say)
+    say((node.title and node.title .. ": " or "") .. "[ " .. (chosen(node) or node.placeholder or "Choose") .. " v ]",
+      function(self) toggle(self, ui.ids[node], node) end, node)
+  end,
+  key = open_with_keys,
+}
+
+-- A value on its steps, and between the ends.
+local function slide(self, node, value, done)
+  local low, high = node.min or 0, node.max or 1
+  local step = node.step or (high - low) / 100
+  value = low + math.floor((value - low) / step + 0.5) * step
+  value = tonumber(string.format("%.10g", math.max(low, math.min(high, value))))
+  if value ~= node.value then
+    node.value = value
+    if node.on_change then node.on_change(self, value) end
+  end
+  if done and node.on_done then node.on_done(self, value) end
+  self:redraw()
+end
+local function slid(node)
+  if node.label then return node.label end
+  return node.value and short(node.value) .. (node.unit and " " .. node.unit or "") or "–"
+end
+PARTS.slider = {
+  radius = 10, focus = function() return true end,
+  height = function(_, node) return node[1] and 42 or 22 end,
+  draw = function(ui, node, x, y, width, height, id)
+    if node[1] then
+      ui.page:text(x, y + 13, node[1], { size = 13, weight = 500, fill = ui.colors.ink, width = width - 90 })
+      ui.page:text(x + width, y + 13, slid(node), { size = 12, fill = ui.colors.soft, align = "right" })
+    end
+    local low, high, middle = node.min or 0, node.max or 1, y + height - 11
+    local part = math.max(0, math.min(1, ((node.value or low) - low) / math.max(1e-9, high - low)))
+    local left, long = x + 9, math.max(1, width - 18)
+    shade(ui, x, middle - 3, width, 6, ui.colors.lit, 3)
+    ui.page:rect(x, middle - 3, 9 + long * part, 6, { fill = color_of(ui, node.color, "accent"), radius = 3 })
+    ui.page:circle(left + long * part, middle, 9, { fill = "#ffffff", stroke = "#000000", stroke_width = 0.5 })
+    ui.page:button(x, y, width, height, function(self, at)
+      ui.state.focus, ui.state.keyboard = id, false
+      slide(self, node, low + (at - left) / long * (high - low))
+    end)
+    local mine = ui.page.buttons[#ui.page.buttons]
+    mine.id, mine.hold = id, function(self, at, _, done) slide(self, node, low + (at - left) / long * (high - low), done) end
+  end,
+  say = function(_, node, say)
+    local low, high = node.min or 0, node.max or 1
+    local full = math.floor(math.max(0, math.min(1, ((node.value or low) - low) / math.max(1e-9, high - low))) * 10 + 0.5)
+    say((node[1] and node[1] .. ": " or "") .. string.rep("=", full) .. "o" .. string.rep("-", 10 - full) .. " " .. slid(node), nil, node)
+  end,
+  key = function(self, node, key)
+    local low, high = node.min or 0, node.max or 1
+    local step, value = node.step or (high - low) / 100, node.value or low
+    local to = ({ left = value - step, right = value + step, down = value - step, up = value + step,
+      pagedown = value - step * 10, pageup = value + step * 10, home = low, ["end"] = high })[key]
+    if to then slide(self, node, to, true) return true end
+  end,
+}
+
+---------------------------------------------------------------------------------------------------
+-- Cells of text on a picture, for what has to keep up with typing: a new picture for each letter is too slow.
+
+-- The cells that are wholly in a place on the page: the first column and row, from 0, and how many.
+local function cells_in(ui, x, y, width, height)
+  local tall = ui.page.height / math.max(1, ui.page.rows)
+  local left, top = math.ceil(x / 8 - 0.01), math.ceil(y / tall - 0.01)
+  return left, top, math.max(0, math.floor((x + width) / 8 + 0.01) - left), math.max(0, math.floor((y + height) / tall + 0.01) - top)
+end
+local function row_points(ui) return ui.page.height / math.max(1, ui.page.rows) end
+
+-- The letters of a text, without splitting any. A mark that goes on top of a letter stays with it.
+local function letters_in(text)
+  local list = {}
+  for one in text:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+    if #list > 0 and #one > 1 and rex.text.width(one) == 0 then list[#list] = list[#list] .. one else list[#list + 1] = one end
+  end
+  return list
+end
+local widths_of = {}
+local function width_of(letter)
+  if #letter == 1 then return letter == "\t" and 2 or 1 end
+  widths_of[letter] = widths_of[letter] or rex.text.width(letter)
+  return widths_of[letter]
+end
+
+local styles_made = {}
+local function style_of(key, options)
+  if not styles_made[key] then styles_made[key] = rex.tui.style(options) end
+  return styles_made[key]
+end
+-- Letters with their styles, { letter, style }, as spans for `frame:print` that fill `columns`. The one at `cursor`,
+-- a column from 0, is inverted.
+local function spans(row, columns, cursor)
+  local list, text, style, used = {}, "", nil, 0
+  local function add(letter, how)
+    if how ~= style and text ~= "" then list[#list + 1], text = style and style(text) or text, "" end
+    text, style = text .. letter, how
+  end
+  local inverted = style_of("cursor", { reverse = true })
+  for _, one in ipairs(row) do
+    local wide = width_of(one[1])
+    if used + wide > columns then break end
+    add(one[1] == "\t" and "  " or one[1], used == cursor and inverted or one[2])
+    used = used + wide
+  end
+  while used < columns do
+    add(" ", used == cursor and inverted or nil)
+    used = used + 1
+  end
+  list[#list + 1] = style and style(text) or text
+  return list
+end
+
+---------------------------------------------------------------------------------------------------
+-- Several lines to type
+
+do
+-- The lines of a text at a width, as the first and last letter of each.
+local function lines_of(list, columns)
+  local lines, from, used, space = {}, 1, 0, nil
+  for i, letter in ipairs(list) do
+    if letter == "\n" then
+      lines[#lines + 1] = { from = from, to = i - 1 }
+      from, used, space = i + 1, 0, nil
+    else
+      local wide = width_of(letter)
+      if used + wide > columns and i > from then
+        local cut = space or i - 1
+        lines[#lines + 1] = { from = from, to = cut }
+        from, used, space = cut + 1, 0, nil
+        for n = from, i - 1 do used = used + width_of(list[n]) end
+      end
+      used = used + wide
+      if letter == " " then space = i end
+    end
+  end
+  lines[#lines + 1] = { from = from, to = #list }
+  return lines
+end
+
+-- What is being typed: `list` of letters, and `at`, the letter that the cursor is before.
+local function edit_of(state, id, node)
+  local value, edit = tostring(node.value or ""), state.edits[id]
+  if not edit or edit.given ~= value and edit.text ~= value then
+    local list = letters_in((value:gsub("\r\n?", "\n")))
+    edit = { list = list, at = #list + 1, first = 1, columns = edit and edit.columns or 60, text = value }
+    state.edits[id] = edit
+  end
+  edit.given = value
+  return edit
+end
+local function cursor_line(edit, lines)
+  for i = #lines, 1, -1 do if edit.at >= lines[i].from then return i end end
+  return 1
+end
+local function column_at(edit, line)
+  local column = 0
+  for n = line.from, edit.at - 1 do column = column + width_of(edit.list[n]) end
+  return column
+end
+-- Goes to the letter of a line that is nearest to a column.
+local function to_column(edit, line, column)
+  local at, used = line.from, 0
+  while at <= line.to and used + width_of(edit.list[at]) <= column do used, at = used + width_of(edit.list[at]), at + 1 end
+  -- At the end of a line that goes on below, the cursor would be on the next one.
+  if at > line.to and line.to < #edit.list and edit.list[at] ~= "\n" then at = math.max(line.from, line.to) end
+  edit.at = at
+end
+local function replace(self, node, edit, from, to, text)
+  local list, new = {}, letters_in(text)
+  for i = 1, from - 1 do list[#list + 1] = edit.list[i] end
+  for _, letter in ipairs(new) do list[#list + 1] = letter end
+  for i = to + 1, #edit.list do list[#list + 1] = edit.list[i] end
+  edit.list, edit.at, edit.goal, edit.text = list, from + #new, nil, table.concat(list)
+  if node.on_change then node.on_change(self, edit.text) end
+  return true
+end
+local function word_left(edit)
+  local at = edit.at
+  while at > 1 and edit.list[at - 1]:find("%s") do at = at - 1 end
+  while at > 1 and not edit.list[at - 1]:find("%s") do at = at - 1 end
+  return at
+end
+local function word_right(edit)
+  local at = edit.at
+  while at <= #edit.list and edit.list[at]:find("%s") do at = at + 1 end
+  while at <= #edit.list and not edit.list[at]:find("%s") do at = at + 1 end
+  return at
+end
+
+local function edit_key(self, node, event, state, id)
+  local edit, key = edit_of(state, id, node), event.key
+  local lines = lines_of(edit.list, edit.columns)
+  local row = cursor_line(edit, lines)
+  local function go(at) edit.at, edit.goal = math.max(1, math.min(#edit.list + 1, at)), nil return true end
+  if key == "enter" or key == "shift+enter" then return replace(self, node, edit, edit.at, edit.at - 1, "\n")
+  elseif key == "ctrl+enter" or key == "alt+enter" then
+    if node.on_submit then node.on_submit(self, edit.text) end
+    return true
+  elseif key == "esc" or key == "escape" then state.typing, state.keyboard = nil, true return true
+  elseif key == "backspace" then return edit.at == 1 or replace(self, node, edit, edit.at - 1, edit.at - 1, "")
+  elseif key == "delete" or key == "ctrl+d" then return edit.at > #edit.list or replace(self, node, edit, edit.at, edit.at, "")
+  elseif key == "alt+backspace" or key == "ctrl+w" or key == "ctrl+backspace" then return replace(self, node, edit, word_left(edit), edit.at - 1, "")
+  elseif key == "ctrl+u" then return replace(self, node, edit, lines[row].from, edit.at - 1, "")
+  elseif key == "ctrl+k" then return replace(self, node, edit, edit.at, lines[row].to, "")
+  elseif key == "left" then return go(edit.at - 1)
+  elseif key == "right" then return go(edit.at + 1)
+  elseif key == "alt+left" or key == "ctrl+left" or key == "alt+b" then return go(word_left(edit))
+  elseif key == "alt+right" or key == "ctrl+right" or key == "alt+f" then return go(word_right(edit))
+  elseif key == "home" or key == "ctrl+a" then return go(lines[row].from)
+  elseif key == "end" or key == "ctrl+e" then
+    to_column(edit, lines[row], math.huge)
+    edit.goal = nil
+    return true
+  elseif key == "up" or key == "down" or key == "pageup" or key == "pagedown" then
+    local by = ({ up = -1, down = 1, pageup = -(edit.shown or 1), pagedown = edit.shown or 1 })[key]
+    local goal = edit.goal or column_at(edit, lines[row])
+    if not lines[row + by] and math.abs(by) == 1 then return go(by < 0 and 1 or #edit.list + 1) end
+    to_column(edit, lines[math.max(1, math.min(#lines, row + by))], goal)
+    edit.goal = goal
+    return true
+  elseif event.text and event.text ~= "" and not key:find("^ctrl%+") and not key:find("^cmd%+") then
+    return replace(self, node, edit, edit.at, edit.at - 1, event.text)
+  end
+  return false
+end
+
+PARTS.textarea = {
+  radius = 10, focus = function() return true end, at_once = true,
+  height = function(ui, node) return ((node.rows or 4) + 1) * row_points(ui) + (node.title and 22 or 0) end,
+  draw = function(ui, node, x, y, width, height, id)
+    local c, state, top = ui.colors, ui.state, y + (node.title and 22 or 0)
+    if node.title then ui.page:text(x, y + 13, node.title, { size = 12, weight = 600, fill = c.soft, width = width }) end
+    local tall = height - (top - y)
+    ui.page:rect(x + 0.5, top + 0.5, width - 1, tall - 1, { radius = 8, stroke = c.shade, stroke_width = 1, opacity = c.lit })
+    local left, first, columns, rows = cells_in(ui, x + 8, top + 4, width - 16, tall - 8)
+    local edit = edit_of(state, id, node)
+    edit.columns, edit.shown = math.max(1, columns), math.max(1, rows)
+    local lines = lines_of(edit.list, edit.columns)
+    local typing, row = state.typing == id, cursor_line(edit, lines)
+    if typing and row < edit.first then edit.first = row
+    elseif typing and row >= edit.first + edit.shown then edit.first = row - edit.shown + 1 end
+    edit.first = math.max(1, math.min(edit.first, #lines - edit.shown + 1))
+    state.areas[#state.areas + 1] = { x = x, y = top, width = width, height = tall, id = id, count = #lines }
+    state.rows[id] = { first = edit.first, shown = edit.shown, edit = edit }
+    local soft, list = style_of("soft" .. c.soft, { fg = c.soft }), {}
+    for i = 1, rows do
+      local line, letters = lines[edit.first + i - 1], {}
+      if #edit.list == 0 and i == 1 then
+        for n, letter in ipairs(letters_in(node.placeholder or "")) do letters[n] = { letter, soft } end
+      elseif line then
+        for n = line.from, line.to do letters[#letters + 1] = { edit.list[n] } end
+      end
+      list[i] = spans(letters, columns, typing and edit.first + i - 1 == row and math.min(columns - 1, column_at(edit, lines[row])) or nil)
+    end
+    ui.cells[#ui.cells + 1] = { left = left, top = first, columns = columns, list = list }
+    ui.page:button(x, top, width, tall, function(self, at_x, at_y)
+      state.keyboard = false
+      start_typing(state, id)
+      local now = lines[math.floor(at_y / row_points(ui)) - first + edit.first]
+      if now then to_column(edit, now, math.max(0, math.floor(at_x / 8) - left)) else edit.at = #edit.list + 1 end
+      edit.goal = nil
+      self:redraw()
+    end)
+  end,
+  say = function(ui, node, say)
+    local state, id = ui.state, ui.ids[node]
+    local edit = edit_of(state, id, node)
+    local function run() start_typing(state, id) end
+    say((node.title or "Text") .. ":", run, node)
+    local lines = lines_of(edit.list, math.max(1, math.min(edit.columns, ui.page.columns - 6)))
+    local row = state.typing == id and cursor_line(edit, lines)
+    for i, line in ipairs(lines) do
+      local text = table.concat(edit.list, "", line.from, line.to)
+      if i == row then text = table.concat(edit.list, "", line.from, edit.at - 1) .. "_" .. table.concat(edit.list, "", edit.at, line.to) end
+      if #edit.list == 0 and not row then text = node.placeholder or "" end
+      say("| " .. text, run, node)
+    end
+  end,
+  key = function(self, node, key, state, id) if key == "enter" or key == "space" then start_typing(state, id) self:redraw() return true end end,
+  type = edit_key,
+  paste = function(self, node, text, state, id)
+    local edit = edit_of(state, id, node)
+    replace(self, node, edit, edit.at, edit.at - 1, (text:gsub("\r\n?", "\n")))
+  end,
+}
+end
+
+---------------------------------------------------------------------------------------------------
+-- Markdown
+
+do
+-- Splits a line into pieces, each { text, bold, italic, code, strike, link }.
+local function inline(text)
+  local list, plain, now, at = {}, "", {}, 1
+  local function add(piece, more)
+    if plain ~= "" then list[#list + 1] = { plain, bold = now.bold, italic = now.italic, strike = now.strike } plain = "" end
+    if piece then list[#list + 1] = { piece, bold = now.bold, italic = now.italic, strike = now.strike, code = more.code, link = more.link } end
+  end
+  while at <= #text do
+    local rest = text:sub(at)
+    local ticks = rest:match("^`+")
+    local code = ticks and rest:match("^" .. ticks .. "(.-[^`])" .. ticks .. "%f[^`]")
+    local image, name, link = rest:match("^(!?)%[([^%]]*)%]%(([^%s%)]+)[^%)]*%)")
+    local address = rest:match("^<(https?://[^>%s]+)>")
+    local mark = rest:match("^%*%*") or rest:match("^__") or rest:match("^~~") or rest:match("^[%*_]")
+    if rest:find("^\\%p") then plain, at = plain .. rest:sub(2, 2), at + 2
+    elseif code then
+      add(code:match("^ (.*[^ ].*) $") or code, { code = true })
+      at = at + #code + 2 * #ticks
+    elseif link then
+      add(name ~= "" and name or link, image == "" and { link = link } or {})
+      at = at + #rest:match("^!?%[[^%]]*%]%([^%)]*%)")
+    elseif address then
+      add(address, { link = address })
+      at = at + #address + 2
+    elseif mark then
+      local kind = mark == "~~" and "strike" or #mark == 2 and "bold" or "italic"
+      local before, after = text:sub(at - 1, at - 1), text:sub(at + #mark, at + #mark)
+      if at == 1 then before = "" end
+      local within = mark:find("_") and before:find("[%w]") and after:find("[%w]")
+      local fits
+      if now[kind] == mark then fits = not before:find("%s") and not within
+      else fits = not now[kind] and after:find("%S") and not within and text:find(mark, at + #mark, true) end
+      if fits then
+        add()
+        now[kind] = not now[kind] and mark or nil
+      else
+        plain = plain .. mark
+      end
+      at = at + #mark
+    else
+      local some = rest:match("^[^`!%[<%*_~\\]+") or rest:sub(1, 1)
+      plain, at = plain .. some, at + #some
+    end
+  end
+  add()
+  return list
+end
+
+-- The blocks of a text: { kind, pieces or lines }.
+local function read_markdown(text)
+  local blocks, paragraph, fence = {}, nil, nil
+  local function put_down(block) blocks[#blocks + 1], paragraph = block, nil end
+  for line in (text:gsub("\r\n?", "\n") .. "\n"):gmatch("(.-)\n") do
+    local bare = line:match("^%s*(.-)%s*$")
+    local level, head = line:match("^ ? ? ?(#+)%s+(.-)%s*#*%s*$")
+    local indent, mark, item = line:match("^(%s*)([%-%*%+])%s+(.*)$")
+    if not indent then indent, mark, item = line:match("^(%s*)(%d+[%.%)])%s+(.*)$") end
+    if fence then
+      if bare:sub(1, #fence.mark) == fence.mark and not bare:find("[^`~]") then fence = nil
+      else fence.lines[#fence.lines + 1] = line end
+    elseif bare:find("^```") or bare:find("^~~~") then
+      fence = { kind = "code", mark = bare:match("^[`~]+"), lines = {} }
+      put_down(fence)
+    elseif bare == "" then paragraph = nil
+    elseif level and #level <= 6 then put_down({ kind = "head", level = #level, text = head })
+    elseif bare:gsub("%s", ""):find("^%-%-%-+$") or bare:gsub("%s", ""):find("^%*%*%*+$") then put_down({ kind = "line" })
+    elseif bare:find("^>") then
+      local said = bare:gsub("^>%s?", "")
+      local last = blocks[#blocks]
+      if paragraph and paragraph.kind == "quote" and said ~= "" then paragraph.text = paragraph.text .. " " .. said
+      else put_down({ kind = "quote", text = said }) paragraph = blocks[#blocks] end
+      if last and said == "" then paragraph = nil end
+    elseif item then
+      local box, rest = item:match("^%[([ xX])%]%s+(.*)$")
+      put_down({ kind = "item", deep = math.min(4, math.floor(#indent:gsub("\t", "    ") / 2)), text = rest or item,
+        mark = box and (box == " " and "☐" or "☑") or mark:find("%d") and mark or "•" })
+      paragraph = blocks[#blocks]
+    elseif bare:find("^|.*|$") then
+      local last, cells = blocks[#blocks], {}
+      for cell in bare:sub(2):gmatch("(.-)|") do cells[#cells + 1] = cell:match("^%s*(.-)%s*$") end
+      if not (last and last.kind == "table" and last.open) then
+        last = { kind = "table", rows = {}, open = true }
+        put_down(last)
+      end
+      if not bare:find("[^|%-:%s]") then last.ruled = true else last.rows[#last.rows + 1] = cells end
+    elseif paragraph then paragraph.text = paragraph.text .. " " .. bare
+    else put_down({ kind = "text", text = bare }) paragraph = blocks[#blocks] end
+    if not bare:find("^|") and blocks[#blocks] then blocks[#blocks].open = nil end
+  end
+  for _, block in ipairs(blocks) do if block.text then block.pieces = inline(block.text) end end
+  return blocks
+end
+
+local MONO = MAC and "Menlo" or "monospace"
+local HEADS = { 22, 18, 16, 14, 14, 14 }
+local function piece_letters(piece, size, weight)
+  return { size = piece.code and size - 1 or size, weight = piece.bold and 700 or weight, italic = piece.italic and true or nil, font = piece.code and MONO or nil }
+end
+-- Words side by side, in as many lines as they need: { { x, text, o, piece } }.
+local function flow(ui, pieces, width, size, weight)
+  local lines, line, used = {}, {}, 0
+  for _, piece in ipairs(pieces) do
+    local o = piece_letters(piece, size, weight)
+    local gap = ui.page:measure(" ", o)
+    for blank, word in piece[1]:gmatch("(%s*)(%S*)") do
+      if blank ~= "" and used > 0 then used = used + gap end
+      if word ~= "" then
+        local wide = ui.page:measure(word, o)
+        -- Only at a space: `**bold**,` is one word.
+        if used + wide > width and #line > 0 and blank ~= "" then lines[#lines + 1], line, used = line, {}, 0 end
+        local last = line[#line]
+        if last and last.piece == piece and blank ~= "" then last.text, last.width = last.text .. " " .. word, used + wide - last.x
+        else line[#line + 1] = { x = used, text = word, o = o, piece = piece, width = wide } end
+        used = used + wide
+      end
+    end
+  end
+  lines[#lines + 1] = line
+  return lines
+end
+
+-- Where everything goes: a list of { y, height, draw or lines }, and how tall it is.
+local function lay_out(ui, node, width)
+  local text, seen = tostring(node[1] or ""), ui.state.texts[node]
+  if seen and seen.width == width then return seen end
+  local size, c, blocks = node.size or 14, ui.colors, ui.state.read[text]
+  if not blocks then
+    blocks = read_markdown(text)
+    ui.state.read[text] = blocks
+  end
+  local rows, y, last = {}, 0, nil
+  local function add(height, row) row.y, row.height = y, height rows[#rows + 1] = row y = y + height end
+  for _, block in ipairs(blocks) do
+    if last then y = y + (block.kind == "head" and 14 or block.kind == "item" and last.kind == "item" and 3 or 9) end
+    last = block
+    if block.pieces then
+      local big = block.kind == "head" and HEADS[block.level] or size
+      local left = block.kind == "item" and 20 + block.deep * 16 or block.kind == "quote" and 14 or 0
+      for i, line in ipairs(flow(ui, block.pieces, math.max(20, width - left), big, block.kind == "head" and 700 or nil)) do
+        add(math.floor(big * 1.45 + 0.5), { line = line, left = left, size = big, soft = block.kind == "quote", bar = block.kind == "quote",
+          mark = i == 1 and block.mark or nil })
+      end
+    elseif block.kind == "code" then
+      local tall = math.floor((size - 1) * 1.45 + 0.5)
+      add(#block.lines * tall + 16, { code = block.lines, tall = tall, size = size - 1 })
+    elseif block.kind == "line" then add(1, { rule = true })
+    elseif block.kind == "table" then
+      local count, wide = 0, {}
+      for _, cells in ipairs(block.rows) do count = math.max(count, #cells) end
+      for i = 1, count do
+        wide[i] = 0
+        for _, cells in ipairs(block.rows) do wide[i] = math.max(wide[i], ui.page:measure(cells[i] or "", { size = size - 1, weight = 600 }) + 20) end
+      end
+      local total = 0
+      for _, one in ipairs(wide) do total = total + one end
+      for i, one in ipairs(wide) do wide[i] = total > width and one * width / total or one end
+      for i, cells in ipairs(block.rows) do add(24, { cells = cells, wide = wide, size = size - 1, head = i == 1 and block.ruled }) end
+    end
+  end
+  seen = { rows = rows, height = y, width = width, colors = c }
+  ui.state.texts[node] = seen
+  return seen
+end
+
+PARTS.markdown = {
+  height = function(ui, node, width) return lay_out(ui, node, width).height end,
+  draw = function(ui, node, x, y, width, _, id)
+    local page, c = ui.page, ui.colors
+    for _, row in ipairs(lay_out(ui, node, width).rows) do
+      local top = y + row.y
+      -- What is scrolled away needs no drawing.
+      if top + row.height >= 0 and top <= page.height then
+        if row.rule then shade(ui, x, top, width, 1, c.line) end
+        if row.bar then shade(ui, x, top, 3, row.height, c.lit) end
+        if row.code then
+          shade(ui, x, top, width, row.height, c.card, 8)
+          for i, line in ipairs(row.code) do
+            page:text(x + 10, top + 8 + (i - 1) * row.tall + row.size, line:gsub("\t", "    ") .. "", { size = row.size, font = MONO, fill = c.ink, width = width - 20 })
+          end
+        end
+        if row.cells then
+          local left = x
+          for i, wide in ipairs(row.wide) do
+            local words = {}
+            for n, piece in ipairs(inline(row.cells[i] or "")) do words[n] = piece[1] end
+            page:text(left, top + 16, table.concat(words), { size = row.size, weight = row.head and 600 or nil, fill = row.head and c.soft or c.ink, width = wide - 8 })
+            left = left + wide
+          end
+          shade(ui, x, top + 23, math.min(width, left - x), 1, c.line)
+        end
+        if row.mark then page:text(x + row.left - 16, top + row.size * 1.08, row.mark, { size = row.size, fill = c.soft, width = 40 }) end
+        for _, one in ipairs(row.line or {}) do
+          local at, base, link = x + row.left + one.x, top + row.size * 1.08, one.piece.link
+          if one.piece.code then shade(ui, at - 3, top + 1, one.width + 6, row.height - 3, c.lit, 4) end
+          local color = link and "accent" or row.soft and "soft" or node.color or "ink"
+          one.o.fill = color_of(ui, color)
+          page:text(at, base, one.text, one.o)
+          if link then shade(ui, at, base + 2, one.width, 1, c.lit) end
+          if one.piece.strike then shade(ui, at, base - row.size * 0.32, one.width, 1.2, 0.8) end
+          if link and node.on_link then press(ui, id, at, top, one.width, row.height, function(self) node.on_link(self, link) end) end
+        end
+      end
+    end
+  end,
+  say = function(ui, node, say)
+    for _, block in ipairs(read_markdown(tostring(node[1] or ""))) do
+      if block.pieces then
+        local words, link = {}, nil
+        for i, piece in ipairs(block.pieces) do
+          words[i] = piece[1] .. (piece.link and piece.link ~= piece[1] and " (" .. piece.link .. ")" or "")
+          link = link or piece.link
+        end
+        local before = block.kind == "item" and string.rep("  ", block.deep) .. (({ ["•"] = "-", ["☐"] = "[ ]", ["☑"] = "[x]" })[block.mark] or block.mark) .. " " or block.kind == "quote" and "> " or ""
+        for i, line in ipairs(rex.text.wrap(before .. table.concat(words), math.max(20, ui.page.columns - 4))) do
+          say(line, i == 1 and link and node.on_link and function(self) node.on_link(self, link) end or nil, node)
+        end
+      elseif block.kind == "code" then
+        for _, line in ipairs(block.lines) do say("    " .. line) end
+      elseif block.kind == "table" then
+        for _, cells in ipairs(block.rows) do say(table.concat(cells, " | ")) end
+      else say("---") end
+    end
+  end,
+}
+end
+
+-- On top of all other parts, which wait until it's closed.
+PARTS.dialog = {
+  floats = true, height = function() return 0 end, draw = function() end,
+  say = function(ui, node, say)
+    say("== " .. (node.title or "Dialog") .. " ==" .. (node.on_close and "   [x]" or ""), node.on_close, node)
+    say(1)
+    say_all(ui, node, say)
+    say(-1)
+  end,
+}
+
+---------------------------------------------------------------------------------------------------
+-- A terminal in a part
+
+do
+-- Rex doesn't tell a block that it closes, so this waits for that outside, and then closes its terminal.
+local KEEP = [[
+local a, misses, lost = rex.args, 0, 0
+local function place_of(id, sessions)
+  for _, session in ipairs(sessions) do
+    rex.call("session.attach", { session_id = session.session_id })
+    local listed = rex.call("session.list_blocks", { session_id = session.session_id })
+    for _, block in ipairs(listed and listed.blocks or {}) do if block.block_id == id then return session.session_id end end
+  end
+end
+rex.every(3, function()
+  local listed = rex.call("session.list", {})
+  local mine = listed and place_of(a.child, listed.sessions or {})
+  lost = mine and 0 or lost + 1
+  if lost > 1 then os.remove(a.mark) rex.stop(0) end
+  if not mine then return end
+  local mark = io.open(a.mark, "wb")
+  if mark then mark:write(a.child) mark:close() end
+  misses = place_of(a.parent, listed.sessions or {}) and 0 or misses + 1
+  if misses > 1 then
+    rex.call("block.close", { session_id = mine, block_id = a.child })
+    os.remove(a.mark)
+    rex.stop(0)
+  end
+end)]]
+local SHELL = "com.superlogical.terminal.shell"
+
+-- Text with escape sequences as rows of letters with styles, and where the cursor is, from 0.
+local function read_screen(text)
+  local rows, column, row, how, key, style = {}, nil, nil, {}, "", nil
+  text = text:gsub("\27%][^\7\27]*\7", ""):gsub("\27%][^\7\27]*\27\\", "")
+  text = text:gsub("\27%[(%d*);?(%d*)H", function(y, x) row, column = (tonumber(y) or 1) - 1, (tonumber(x) or 1) - 1 return "" end)
+  local function set(codes)
+    local list, i = {}, 1
+    for one in (codes == "" and "0" or codes):gmatch("%d+") do list[#list + 1] = tonumber(one) end
+    while i <= #list do
+      local code = list[i]
+      if code == 0 then how = {}
+      elseif code == 1 then how.bold = true elseif code == 2 then how.dim = true elseif code == 3 then how.italic = true
+      elseif code == 4 then how.underline = true elseif code == 7 then how.reverse = true elseif code == 9 then how.strikethrough = true
+      elseif code == 22 then how.bold, how.dim = nil, nil elseif code == 23 then how.italic = nil elseif code == 24 then how.underline = nil
+      elseif code == 27 then how.reverse = nil elseif code == 29 then how.strikethrough = nil
+      elseif code >= 30 and code <= 37 then how.fg = code - 30 elseif code >= 90 and code <= 97 then how.fg = code - 82
+      elseif code >= 40 and code <= 47 then how.bg = code - 40 elseif code >= 100 and code <= 107 then how.bg = code - 92
+      elseif code == 39 then how.fg = nil elseif code == 49 then how.bg = nil
+      elseif (code == 38 or code == 48) and list[i + 1] == 5 then
+        how[code == 38 and "fg" or "bg"] = list[i + 2]
+        i = i + 2
+      elseif (code == 38 or code == 48) and list[i + 1] == 2 and list[i + 4] then
+        how[code == 38 and "fg" or "bg"] = string.format("#%02x%02x%02x", list[i + 2] % 256, list[i + 3] % 256, list[i + 4] % 256)
+        i = i + 4
+      end
+      i = i + 1
+    end
+    local names, options = {}, {}
+    for name, value in pairs(how) do names[#names + 1], options[name] = name .. "=" .. tostring(value), value end
+    table.sort(names)
+    key = table.concat(names, ",")
+    style = key ~= "" and style_of(key, options) or nil
+  end
+  for line in (text .. "\n"):gmatch("(.-)\r?\n") do
+    local letters, at = {}, 1
+    while at <= #line do
+      local from, to, codes, final = line:find("\27%[([%d;:]*)[%?%d;:]*(%a)", at)
+      for _, letter in ipairs(letters_in((line:sub(at, (from or 0) - 1):gsub("%c", "")))) do letters[#letters + 1] = { letter, style } end
+      if not from then break end
+      if final == "m" then set((codes:gsub(":", ";"))) end
+      at = to + 1
+    end
+    rows[#rows + 1] = letters
+  end
+  return rows, row, column
+end
+
+local function terminal_call(term, method, args)
+  local reply, err = rex.call("block.method", { session_id = term.session, block_id = term.block, method = method, args = args or {} })
+  if not reply then return nil, tostring(err) end
+  return reply.result or reply
+end
+
+-- Opens the terminal, or finds the one from before the block was loaded again.
+local function open_terminal(self, id, node, term)
+  if node.of then
+    term.session, term.block = node.of.session_id, node.of.block_id
+    return true
+  end
+  if not self.cache.rexkit_refresh then return nil, "ui.terminal needs a block made with kit.block" end
+  local label = ("RexKit " .. self.id .. " " .. id):sub(1, 128)
+  local session, blocks = find_session(self.id)
+  if not session then return nil, "the block isn't in a session" end
+  for _, block in ipairs(blocks) do if block.label == label and block.placement == "detached" then term.block = block.block_id end end
+  if not term.block then
+    local made, err = rex.call("session.new_block", {
+      session_id = session, flavor = SHELL, label = label,
+      options = { command = node.command, cwd = node.cwd, env = node.env and next(node.env) and node.env or nil, exit = { on_completion = false } },
+    })
+    if not made then return nil, tostring(err) end
+    term.block = made.block_id
+  end
+  term.session = session
+  local mark = (os.getenv("TMPDIR") or os.getenv("TEMP") or "/tmp"):gsub("[/\\]$", "") .. "/rexkit-keep-" .. term.block:gsub("[^%w]", "-")
+  local kept = rex.fs.stat(mark)
+  if not kept or rex.time.now() - kept.mtime > 10 then
+    -- Only a script can start what outlives the block, so one does that and ends. Then nobody reads what it prints.
+    local start = "local ok, err = rex.exec.start(rex.args.command, { detach = true, stdout = false, stderr = false }) if not ok then error(err, 0) end"
+    local args = rex.json.encode({ parent = self.id, child = term.block, mark = mark })
+    kit.work(self, { lua = start, args = { command = { rex_program(), "do", "--autostart=false", "-e", KEEP, "--args", args } } }, function(_, result)
+      if result.error then rex.log("warn", "RexKit: nothing will close the terminal of this block: " .. result.error) end
+    end)
+  end
+  return true
+end
+
+-- Reads the terminal again and again while the block shows it: often after a key, and then less and less.
+local function follow_terminal(self, id, term)
+  if term.timer then return end
+  local function look()
+    term.timer = nil
+    local node = term.node
+    if term.drawn < ui_state(self).draws then return end
+    if not term.block then
+      local ok, err = open_terminal(self, id, node, term)
+      if not ok then term.problem = err self:redraw() return end
+      term.pace = 0.05
+    end
+    if not node.of and term.size ~= term.wanted then
+      term.size = term.wanted
+      terminal_call(term, "resize", { columns = term.columns, rows = term.shown })
+    end
+    local screen, err = terminal_call(term, "format", { format = "vt", extra_cursor = true, area = { from = { tag = "active", x = 0, y = 0 } } })
+    local changed
+    if not screen or type(screen.content) ~= "string" then
+      changed, term.problem = term.problem == nil, err or "it can't be read"
+      term.pace = 1
+    elseif screen.content ~= term.content then
+      changed, term.problem, term.content = true, nil, screen.content
+      term.rows, term.row, term.column = read_screen(screen.content)
+    elseif (term.pace or 0) >= 0.8 and not node.of and not term.ended then
+      local process = terminal_call(term, "process")
+      if process and type(process.last_exit) == "table" and not (type(process.child) == "table" and process.child.pid) then
+        term.ended, changed = tonumber(process.last_exit.exit_code) or -1, true
+        if node.on_exit then node.on_exit(self, term.ended) end
+      end
+    end
+    term.pace = changed and 0.08 or math.min(1, (term.pace or 0.08) * 1.4)
+    if changed then self:redraw() end
+    term.timer = self:after(term.pace, look)
+  end
+  term.timer = self:after(0, look)
+end
+local function sooner(self, id, term)
+  term.pace = 0.03
+  if term.timer then term.timer:stop() term.timer = nil end
+  follow_terminal(self, id, term)
+end
+
+local function terminal_of(ui, node, id)
+  local all = ui.block.cache.rexkit_terms or {}
+  ui.block.cache.rexkit_terms = all
+  local source = describe({ node.command, node.cwd, node.env, node.of and node.of.block_id })
+  local term = all[id]
+  if not term or term.source ~= source then
+    if term and term.block and not term.node.of then
+      local old = { session_id = term.session, block_id = term.block }
+      ui.block:after(0, function() rex.call("block.close", old) end)
+    end
+    term = { source = source, rows = {} }
+    all[id] = term
+  end
+  term.node, term.drawn = node, ui.state.draws
+  if not os.getenv("REXKIT_PAUSED") then follow_terminal(ui.block, id, term) end
+  return term
+end
+-- The rows to show when there is no space for all: down to the last one with something in it.
+local function first_of(term, rows)
+  local last = (term.row or -1) + 1
+  for i, row in ipairs(term.rows) do if #row > 0 then last = math.max(last, i) end end
+  return math.max(0, last - rows)
+end
+local function start_again(self, id, term)
+  local old = { session_id = term.session, block_id = term.block }
+  term.block, term.ended, term.content, term.rows, term.size, term.problem = nil, nil, nil, {}, nil, nil
+  self:after(0, function(block)
+    if old.block_id and not term.node.of then rex.call("block.close", old) end
+    sooner(block, id, term)
+  end)
+  self:redraw()
+end
+local function begin_in(self, state, id)
+  local term = (self.cache.rexkit_terms or {})[id]
+  if term and (term.ended or term.problem and not term.block) then start_again(self, id, term) end
+  start_typing(state, id)
+  self:redraw()
+end
+
+PARTS.terminal = {
+  fills = true, radius = 10, focus = function(node) return not node.read_only end,
+  height = function(ui, node) return (node.rows or 12) * row_points(ui) + row_points(ui) + (node.title and 22 or 0) end,
+  draw = function(ui, node, x, y, width, height, id)
+    local c, state, top = ui.colors, ui.state, y + (node.title and 22 or 0)
+    local typing = state.typing == id
+    if node.title or typing then
+      local hint = typing and "ctrl+] to leave" or ""
+      ui.page:text(x, y + 13, node.title or "", { size = 12, weight = 600, fill = c.soft, width = width - 110 })
+      if node.title then ui.page:text(x + width, y + 13, hint, { size = 11, fill = c.soft, align = "right" }) end
+    end
+    local tall = height - (top - y)
+    ui.page:rect(x + 0.5, top + 0.5, width - 1, tall - 1, { radius = 8, stroke = typing and c.accent or c.shade, stroke_width = 1, opacity = not typing and c.lit or nil })
+    local left, first, columns, rows = cells_in(ui, x + 6, top + 3, width - 12, tall - 6)
+    local term = terminal_of(ui, node, id)
+    if columns < 1 or rows < 1 then return end
+    term.columns, term.shown, term.wanted = columns, rows, columns .. "x" .. rows
+    local from, list = first_of(term, rows), {}
+    local note = term.problem or term.ended and "It ended" .. (term.ended ~= 0 and " with " .. term.ended or "") .. "." .. (node.read_only and "" or " Enter starts it again.")
+    for i = 1, rows do
+      local at = from + i - 1
+      if note and i == rows then
+        local letters = {}
+        for n, letter in ipairs(letters_in(note)) do letters[n] = { letter, style_of("dim", { dim = true }) } end
+        list[i] = spans(letters, columns)
+      else
+        list[i] = spans(term.rows[at + 1] or {}, columns, typing and not note and term.row == at and term.column or nil)
+      end
+    end
+    ui.cells[#ui.cells + 1] = { left = left, top = first, columns = columns, list = list }
+    if not node.read_only then ui.page:button(x, top, width, tall, function(self) state.keyboard = false begin_in(self, state, id) end) end
+  end,
+  say = function(ui, node, say)
+    local id = ui.ids[node]
+    local term = (ui.block.cache.rexkit_terms or {})[id] or { rows = {} }
+    local run = not node.read_only and function(self) begin_in(self, ui.state, id) end or nil
+    say((node.title or "Terminal") .. ":" .. (ui.state.typing == id and " (ctrl+] to leave)" or ""), run, node)
+    local shown = node.rows or 12
+    local from = first_of(term, shown)
+    for i = from + 1, math.min(#term.rows, from + shown) do
+      local letters = {}
+      for n, one in ipairs(term.rows[i]) do letters[n] = one[1] end
+      say("| " .. table.concat(letters), run, node)
+    end
+    if term.problem or term.ended then say("| " .. (term.problem or "It ended with " .. term.ended .. "."), run, node) end
+  end,
+  key = function(self, _, key, state, id) if key == "enter" or key == "space" then begin_in(self, state, id) return true end end,
+  type = function(self, _, event, state, id)
+    local term, key = (self.cache.rexkit_terms or {})[id], event.key
+    if key == "ctrl+]" then state.typing, state.keyboard = nil, true return true end
+    if not term or not term.block then return true end
+    -- `rexkit test` presses it so that Rex draws.
+    if key == "f12" and os.getenv("REXKIT_SILENT") then return true end
+    if term.ended then if key == "enter" then start_again(self, id, term) end return true end
+    local typed = event.text and event.text ~= "" and not key:find("^ctrl%+") and not key:find("^alt%+") and not key:find("^cmd%+")
+    local _, err = terminal_call(term, "input", { parts = { typed and { text = event.text } or { key = key == "esc" and "escape" or key } } })
+    if err then rex.log("warn", "RexKit: the terminal didn't take " .. key .. ": " .. err) end
+    sooner(self, id, term)
+    return true
+  end,
+  paste = function(self, _, text, _, id)
+    local term = (self.cache.rexkit_terms or {})[id]
+    if term and term.block and not term.ended then
+      terminal_call(term, "input", { parts = { { paste = text } } })
+      sooner(self, id, term)
+    end
+  end,
+}
+end
+
+
+---------------------------------------------------------------------------------------------------
 
 -- What has no part here: `draw(page, x, y, width, height, colors)`, with `height` points, and `say`, the same as text.
 PARTS.draw = {
@@ -2550,7 +3497,7 @@ for name in pairs(PARTS) do
     node = node or {}
     if type(node) ~= "table" then node = { node } end
     if (name == "list" or name == "table") and type(node.items) ~= "table" then node.items = {} end
-    if name == "tabs" and type(node.items) ~= "table" then error("ui.tabs needs `items`", 2) end
+    if (name == "tabs" or name == "select" or name == "menu") and type(node.items) ~= "table" then error("ui." .. name .. " needs `items`", 2) end
     node.is = name
     return node
   end
@@ -2562,42 +3509,226 @@ function kit.ui.title(node)
   return kit.ui.text(node)
 end
 
-local function ui_state(self)
-  local state = self.cache.rexkit_ui
-  if not state then
-    state = { order = {}, rows = {}, areas = {}, moves = {}, scroll = 0, text = {} }
-    self.cache.rexkit_ui = state
-  end
-  return state
-end
-
 -- The parts as lines of text, each { text, places to click }, for where there are no pictures, and for agents and
 -- screen readers.
 local function as_text(ui, tree)
   local lines, deep = {}, 0
-  local function say(what, run, node)
+  local function say(what, run, node, under)
     if type(what) == "number" then deep = deep + what return end
-    local list = type(what) == "table" and what or { { what, run, node } }
+    local list = type(what) == "table" and what or { { what, run, node, under } }
     local line, places = string.rep("  ", deep), {}
     for i, one in ipairs(list) do
-      if type(one[1]) == "table" then return say(one[1]) end
       if i > 1 then line = line .. "   " end
       local from = rex.text.width(line) + 1
       line = line .. one[1]:gsub("\n", " ")
-      if one[2] then places[#places + 1] = { from = from, to = rex.text.width(line), run = one[2], node = one[3] } end
+      if one[2] or one[3] or one[4] then places[#places + 1] = { from = from, to = rex.text.width(line), run = one[2], node = one[3], under = one[4], text = one[1] } end
     end
     lines[#lines + 1] = { line, places }
   end
-  PARTS[tree.is].say(ui, tree, say)
+  speak(ui, tree, say)
   return lines
+end
+-- What is open or explained, below the line that it belongs to.
+local function put_after(lines, node, more)
+  for i, line in ipairs(lines) do
+    for _, place in ipairs(line[2]) do
+      if place.node == node or place.under == node or type(place.under) == "table" and place.under.list == node then
+        for n, one in ipairs(more) do table.insert(lines, i + n, one) end
+        return
+      end
+    end
+  end
+end
+
+-- The dialogs in a tree. The last one is on top.
+local function find_floats(node, found)
+  for i = 1, table.maxn(node) do
+    local one = node[i]
+    if type(one) == "table" and one.is then
+      if (PARTS[one.is] or {}).floats then found[#found + 1] = one end
+      find_floats(one, found)
+    end
+  end
+  return found
+end
+
+local function draw_dialog(ui, node)
+  local page, state, c, over = ui.page, ui.state, ui.colors, ui.state.over
+  -- What is below gets no keys and no clicks, and its text cells would be on top.
+  state.order, state.areas, state.spots, ui.cells = {}, {}, {}, {}
+  local function close(self) if node.on_close then tell(self, node.on_close) end end
+  page:rect(0, 0, page.width, page.height, { fill = "#000000", opacity = 0.55 })
+  page:button(0, 0, page.width, page.height, close)
+  local width = math.max(1, math.min(node.width or 420, page.width - 24))
+  local top = node.title and 38 or 0
+  local tall = height_below(ui, node, width - 40) + top + 40
+  over.most = math.max(0, tall + 24 - page.height)
+  over.scroll = math.max(0, math.min(over.scroll, over.most))
+  ui.scroll = over.scroll
+  local x, y = (page.width - width) / 2, over.most > 0 and 12 - over.scroll or (page.height - tall) / 2
+  page:rect(x, y, width, tall, { fill = c.panel, radius = 16 })
+  page:rect(x + 0.5, y + 0.5, width - 1, tall - 1, { radius = 16, stroke = c.shade, stroke_width = 1, opacity = c.lit })
+  page:button(x, y, width, tall, function() end)
+  if node.title then page:text(x + 20, y + 35, node.title, { size = 16, weight = 700, fill = c.ink, width = width - 70 }) end
+  if node.on_close then
+    page:svg(string.format('<path d="M %.1f %.1f l 9 9 m 0 -9 l -9 9" stroke="%s" stroke-width="1.8" stroke-linecap="round"/>', x + width - 30, y + 23, c.soft))
+    page:button(x + width - 42, y + 11, 32, 32, close)
+  end
+  put_below(ui, node, x + 20, y + 20 + top, width - 40, tall - 40 - top, over.id)
+end
+
+-- A small box beside a part, inside the page.
+local function box_at(ui, x, y, above, width, height)
+  local page = ui.page
+  x = math.max(4, math.min(x, page.width - width - 4))
+  if y + height > page.height - 4 and above - height >= 4 then y = above - height end
+  y = math.max(4, math.min(y, page.height - height - 4))
+  page:rect(x, y, width, height, { fill = ui.colors.panel, radius = 10 })
+  page:rect(x + 0.5, y + 0.5, width - 1, height - 1, { radius = 10, stroke = ui.colors.shade, stroke_width = 1, opacity = ui.colors.lit })
+  ui.covers[#ui.covers + 1] = { x = x, y = y, width = width, height = height }
+  return x, y
+end
+
+local function draw_open(ui, spot)
+  local page, c, pop, node = ui.page, ui.colors, ui.state.pop, spot.node
+  local items, width, one_tall = open_items(pop, node), 0, 30
+  for _, item in ipairs(items) do
+    local entry = entry_of(pop.context and {} or node, item)
+    local note = entry.note or entry.value
+    width = math.max(width, page:measure(entry.text or "", { size = 13 }) + (note and page:measure(note, { size = 12 }) + 20 or 0) + 28)
+  end
+  width = math.min(page.width - 8, math.max(width, pop.context and 120 or math.min(spot.width, 400)))
+  pop.shown = math.max(1, math.min(#items, math.floor((page.height - 20) / one_tall)))
+  if pop.at and pop.moved then
+    if pop.at < pop.first then pop.first = pop.at elseif pop.at >= pop.first + pop.shown then pop.first = pop.at - pop.shown + 1 end
+  end
+  pop.first, pop.count = math.max(1, math.min(pop.first, #items - pop.shown + 1)), #items
+  page:button(0, 0, page.width, page.height, function(self) self.cache.rexkit_ui.pop = nil self:redraw() end)
+  local tall = pop.shown * one_tall + 8
+  local x, y = box_at(ui, pop.context and pop.x or spot.x, pop.context and pop.y or spot.y + spot.height + 4, pop.context and pop.y or spot.y - 4, width, tall)
+  if #items == 0 then page:text(x + 14, y + 24, "Nothing here", { size = 13, fill = c.soft }) end
+  for i = pop.first, math.min(#items, pop.first + pop.shown - 1) do
+    local entry, top = entry_of(pop.context and {} or node, items[i]), y + 4 + (i - pop.first) * one_tall
+    if entry.line then shade(ui, x + 10, top + one_tall / 2, width - 20, 1, c.line)
+    else
+      if pop.at == i then shade(ui, x + 4, top + 1, width - 8, one_tall - 2, c.lit, 7) end
+      local note, right = entry.note or entry.value, x + width - 14
+      if note then
+        page:text(right, top + 19.5, note, { size = 12, fill = c.soft, align = "right" })
+        right = right - page:measure(note, { size = 12 }) - 10
+      end
+      page:text(x + 14, top + 19.5, entry.text or "", { size = 13, weight = 500, width = right - x - 14,
+        fill = entry.off and c.soft or entry.danger and c.red or color_of(ui, entry.color, "ink") })
+      page:button(x, top, width, one_tall, function(self) pick(self, node, i) end)
+    end
+  end
+  if #items > pop.shown then shade(ui, x + width - 5, y + 4 + (tall - 8) * (pop.first - 1) / #items, 3, (tall - 8) * pop.shown / #items, c.lit, 1.5) end
+end
+local function say_open(ui, node)
+  local pop, lines = ui.state.pop, {}
+  pop.count, pop.shown = #open_items(pop, node), #open_items(pop, node)
+  for i, item in ipairs(open_items(pop, node)) do
+    local entry = entry_of(pop.context and {} or node, item)
+    local text = entry.line and "  ---" or (pop.at == i and "  > " or "  - ") .. (entry.text or "") .. ((entry.note or entry.value) and "  " .. (entry.note or entry.value) or "")
+      .. (entry.off and " (off)" or "")
+    lines[i] = { text, not entry.line and { { from = 1, to = rex.text.width(text), run = function(self) pick(self, node, i) end, entry = true } } or {} }
+  end
+  return lines
+end
+
+local function tip_lines(ui, text) return wrapped(ui, { text, size = 12 }, 260) end
+local function draw_tip(ui, spot)
+  local lines, width = tip_lines(ui, spot.node.tip), 0
+  for _, line in ipairs(lines) do width = math.max(width, ui.page:measure(line, { size = 12 })) end
+  local x, y = box_at(ui, spot.x, spot.y + spot.height + 6, spot.y - 6, width + 24, #lines * 17 + 14)
+  for i, line in ipairs(lines) do ui.page:text(x + 12, y + 6 + i * 17 - 4, line, { size = 12, fill = ui.colors.ink }) end
+end
+
+-- What is at a place on the page. Of several, the one in the others comes first.
+local function spot_at(state, x, y, fits)
+  for _, spot in ipairs(state.spots) do
+    if x >= spot.x and x < spot.x + spot.width and y >= spot.y and y < spot.y + spot.height and fits(spot.node, spot) then return spot end
+  end
+end
+local function row_at(state, x, y)
+  for i = #state.areas, 1, -1 do
+    local area = state.areas[i]
+    local rows = state.rows[area.id]
+    if area.node and rows and x >= area.x and x < area.x + area.width and y >= area.y + area.head and y < area.y + area.height then
+      local at = rows.first + math.floor((y - area.y - area.head) / area.tall)
+      if at <= area.count and at < rows.first + rows.shown then return at, area end
+    end
+  end
+end
+-- Where a row goes that is held at `y`: before which one.
+local function gap_at(state, area, y)
+  local rows = state.rows[area.id]
+  local at = rows.first + math.floor((y - area.y - area.head) / area.tall + 0.5)
+  return math.max(rows.first, math.min(at, area.count + 1, rows.first + rows.shown))
+end
+local function target_of(state)
+  local held = state.held
+  return held and held.kind == "drag" and held.moved and spot_at(state, held.x, held.y, function(node, spot) return node.on_drop and spot.id ~= held.id end)
+end
+local function draw_held(ui)
+  local page, state, c = ui.page, ui.state, ui.colors
+  local held = state.held
+  local text
+  if held.kind == "row" then
+    for _, area in ipairs(state.areas) do
+      if area.id == held.id then
+        local top = area.y + area.head + (gap_at(state, area, held.y) - state.rows[area.id].first) * area.tall
+        page:rect(area.x, top - 1, area.width, 2, { fill = c.accent, radius = 1 })
+        if area.node.items[held.from] then text = row_of(area.node, area.node.items[held.from]) text = text.text or tostring((text.cells or text)[1] or "") end
+      end
+    end
+  else
+    local to = target_of(state)
+    if to then page:rect(to.x, to.y, to.width, to.height, { radius = 12, stroke = c.accent, stroke_width = 2 }) end
+    text = held.label
+  end
+  if not text or text == "" then return end
+  local width = math.min(260, page:measure(text, { size = 13, weight = 600 }) + 24)
+  local x, y = box_at(ui, held.x + 10, held.y + 8, held.y - 8, width, 30)
+  page:text(x + 12, y + 19.5, text, { size = 13, weight = 600, fill = c.ink, width = width - 20 })
+end
+
+-- Prints the text cells over the picture, but not where something is on top of them.
+local function print_cells(ui, frame)
+  local page = ui.page
+  local tall = row_points(ui)
+  for _, one in ipairs(ui.cells) do
+    for i, list in ipairs(one.list) do
+      local row, free = one.top + i - 1, true
+      for _, cover in ipairs(ui.covers) do
+        if cover.y < (row + 1) * tall and cover.y + cover.height > row * tall and cover.x < (one.left + one.columns) * 8 and cover.x + cover.width > one.left * 8 then free = false end
+      end
+      if free and row >= 0 and row < page.rows then frame:print(page.x + one.left, page.y + row, unpack(list)) end
+    end
+  end
 end
 
 -- Draws parts in `draw`. `kit.block` does this itself for `ui`, with the keys and the mouse. `at` is as for `kit.canvas`.
 function kit.show(self, frame, tree, at)
   local state, page = ui_state(self), kit.canvas(self, frame, at)
   if not (tree and tree.is) then error("return one part from `ui`, such as ui.column{ ... }", 0) end
-  local ui = { block = self, page = page, colors = kit.colors(), state = state, count = 0 }
-  state.order, state.areas = {}, {}
+  local ui = { block = self, page = page, colors = kit.colors(), state = state, count = 0, ids = {}, cells = {}, covers = {} }
+  state.draws = state.draws + 1
+  state.order, state.areas, state.spots, state.texts = {}, {}, {}, {}
+  if state.draws % 100 == 0 then state.read = {} end
+  -- What is on top gets the focus, and gives it back.
+  local dialog = find_floats(tree, {})
+  dialog = dialog[#dialog]
+  local over_id = dialog and (dialog.id or "dialog")
+  if state.over and state.over.id ~= over_id then
+    state.focus, state.keyboard = state.over.back, state.over.keyboard
+    state.over, state.typing = nil, nil
+  end
+  if dialog and not state.over then
+    state.over = { id = over_id, scroll = 0, most = 0, back = state.focus, keyboard = state.keyboard }
+    state.focus, state.typing, state.pop, state.held = nil, nil, nil, nil
+  end
+  if dialog then state.over.close = dialog.on_close end
   local pad = 16
   local width = math.max(1, page.width - pad * 2)
   local tall = height_of(ui, tree, width)
@@ -2608,14 +3739,43 @@ function kit.show(self, frame, tree, at)
   if state.most > 0 then
     shade(ui, page.width - 6, page.height * state.scroll / (page.height + state.most), 4, page.height * page.height / (page.height + state.most), ui.colors.lit, 2)
   end
-  state.lines, state.height = as_text(ui, tree), page.height
+  if dialog then
+    ui.ids[dialog] = over_id
+    draw_dialog(ui, dialog)
+  end
+  if state.typing and not typing_in(state) then state.typing = nil end
+  local opened, explained
+  for _, spot in ipairs(state.spots) do
+    if state.pop and spot.id == state.pop.id then opened = spot end
+    if spot.node.tip and (state.tip == spot.id or state.keyboard and state.focus == spot.id) then explained = spot end
+  end
+  if not opened then state.pop = nil end
+  if state.held and state.held.moved and state.held.kind ~= "hold" then draw_held(ui) end
+  if opened then draw_open(ui, opened) elseif explained and not state.typing then draw_tip(ui, explained) end
+
+  state.lines, state.height = as_text(ui, dialog or tree), page.height
+  if opened then put_after(state.lines, opened.node, say_open(ui, opened.node))
+  elseif explained and not state.typing then
+    local more = {}
+    for i, line in ipairs(tip_lines(ui, explained.node.tip)) do more[i] = { "  (" .. line .. ")", {} } end
+    put_after(state.lines, explained.node, more)
+  end
+  if dialog then
+    -- What is below can still be read.
+    state.lines[#state.lines + 1] = { "", {} }
+    for _, line in ipairs(as_text(ui, tree)) do state.lines[#state.lines + 1] = { line[1], {} } end
+  end
   local columns, rows = page:show()
-  if columns or rows == "loading" then state.flat = nil return columns, rows end
+  if columns or rows == "loading" then
+    state.flat = nil
+    if columns then print_cells(ui, frame) end
+    return columns, rows
+  end
   -- No pictures here, so the same as text. It has the same keys, and a click on a line does what the part does.
   at = at or {}
   local left, top, high = at.x or 1, at.y or 1, at.height or frame.height
   local focus
-  for _, one in ipairs(state.order) do if one.id == state.focus and state.keyboard then focus = one.node end end
+  for _, one in ipairs(state.order) do if one.id == state.focus and (state.keyboard or one.id == state.typing) then focus = one.node end end
   state.first = math.max(1, math.min(state.first or 1, #state.lines - high + 1))
   local bold = rex.tui.style{ bold = true }
   for i = 1, math.min(high, #state.lines) do
@@ -2635,10 +3795,49 @@ function kit.text(self)
   return table.concat(lines, "\n")
 end
 
+-- The keys while a menu is open.
+local function press_open(self, state, event)
+  local pop, node, key = state.pop, nil, event.key
+  for _, spot in ipairs(state.spots) do if spot.id == pop.id then node = spot.node end end
+  local items = node and open_items(pop, node) or {}
+  local function usable(i)
+    local entry = items[i] ~= nil and entry_of(pop.context and {} or node, items[i])
+    return entry and not entry.line and not entry.off and entry
+  end
+  local by = ({ up = -1, down = 1, home = 1, ["end"] = -1 })[key]
+  if by then
+    local at = (key == "home" and 0) or (key == "end" and #items + 1) or pop.at or (by > 0 and 0 or #items + 1)
+    repeat at = at + by until at < 1 or at > #items or usable(at)
+    if items[at] ~= nil then pop.at, pop.moved = at, true end
+  elseif key == "enter" or key == "space" then
+    if pop.at then pick(self, node, pop.at) end
+  elseif event.text and #event.text == 1 and event.text:find("%w") then
+    for i = 1, #items do
+      local at = ((pop.at or 0) + i - 1) % #items + 1
+      local entry = usable(at)
+      if entry and (entry.text or ""):sub(1, 1):lower() == event.text:lower() then pop.at, pop.moved = at, true break end
+    end
+  elseif key == "esc" or key == "escape" or key == "tab" or key == "shift+tab" then
+    state.pop = nil
+  end
+  self:redraw()
+  return true
+end
+
 -- Gives a key to the parts: Tab to go between them, and what the one with the focus does with it. Returns whether
 -- one took it.
 function kit.press(self, event)
   local state, key = ui_state(self), event.key
+  state.tip = nil
+  if state.pop then return press_open(self, state, event) end
+  local typing = typing_in(state)
+  if typing and PARTS[typing.node.is].type(self, typing.node, event, state, typing.id) then self:redraw() return true end
+  local place = state.over or state
+  if state.over and (key == "esc" or key == "escape") then
+    local close = state.over.close
+    if close then tell(self, close) end
+    return true
+  end
   local at
   for i, one in ipairs(state.order) do if one.id == state.focus then at = i end end
   if key == "tab" or key == "shift+tab" then
@@ -2648,13 +3847,14 @@ function kit.press(self, event)
       -- What had the focus is gone, such as a button that is off now. On from there.
       at = by > 0 and state.place - 1 or state.place
     end
-    at = state.keyboard and at and (at + by - 1) % #state.order + 1 or at or (by > 0 and 1 or #state.order)
+    at = (state.keyboard or typing) and at and (at + by - 1) % #state.order + 1 or at or (by > 0 and 1 or #state.order)
     state.place = at
     state.focus, state.keyboard = state.order[at].id, true
+    state.typing = PARTS[state.order[at].node.is].at_once and state.focus or nil
     -- Into view.
     local one = state.order[at]
-    if one.top - 16 < state.scroll then state.scroll = one.top - 16
-    elseif one.bottom + 16 > state.scroll + (state.height or 0) then state.scroll = one.bottom + 16 - (state.height or 0) end
+    if one.top - 16 < place.scroll then place.scroll = one.top - 16
+    elseif one.bottom + 16 > place.scroll + (state.height or 0) then place.scroll = one.bottom + 16 - (state.height or 0) end
     self:redraw()
     return true
   end
@@ -2663,44 +3863,172 @@ function kit.press(self, event)
     local part = one and PARTS[one.node.is]
     if one and (state.keyboard and one.id == state.focus or part.list) and part.key and part.key(self, one.node, key, state, one.id) then return true end
   end
+  local mine = state.order[at or 0]
+  if mine and mine.node.menu and (key == "shift+f10" or key == "enter" or key == "space") then
+    for _, spot in ipairs(state.spots) do if spot.id == mine.id then open(state, mine.id, mine.node, { x = spot.x + 8, y = spot.y + math.min(spot.height, 40) }) end end
+    self:redraw()
+    return true
+  end
+  if key == "enter" and state.over and not mine then
+    for _, one in ipairs(state.order) do
+      if one.node.kind == "primary" and one.node.on_press then tell(self, one.node.on_press) return true end
+    end
+  end
   local by = ({ up = -40, down = 40, pageup = -(state.height or 0) * 0.8, pagedown = (state.height or 0) * 0.8 })[key]
   if by and state.flat then
     state.first = (state.first or 1) + (by > 0 and 1 or -1) * (math.abs(by) > 40 and state.flat.height - 1 or 1)
-  elseif by and (state.most or 0) > 0 then
-    state.scroll = state.scroll + by
+  elseif by and (place.most or 0) > 0 then
+    place.scroll = place.scroll + by
   else
-    return false
+    return state.over ~= nil
   end
   self:redraw()
   return true
 end
 
--- Gives a click or a turn of the wheel to the parts. Returns whether one took it.
+-- Gives pasted text to the part that is being typed in. Returns whether there is one.
+function kit.paste(self, event)
+  local state = ui_state(self)
+  local typing = typing_in(state)
+  if not typing or not PARTS[typing.node.is].paste then return false end
+  PARTS[typing.node.is].paste(self, typing.node, event.text or "", state, typing.id)
+  self:redraw()
+  return true
+end
+
+-- Moves a row of a list, which the block then has to keep.
+function move_row(self, node, from, to)
+  if from == to or not node.items[from] or not node.items[to] then return end
+  local list = {}
+  for i, item in ipairs(node.items) do list[i] = item end
+  table.insert(list, to, table.remove(list, from))
+  node.items = list
+  node.on_move(self, from, to)
+  if node.on_select and node.selected then choose(self, node, to) end
+  self:redraw()
+end
+
+-- On a screen without pictures: a line is what can be clicked, dragged and dropped on.
+local function flat_mouse(self, state, event)
+  if event.kind == "wheel" then state.first = (state.first or 1) + (event.dy or 0) self:redraw() return true end
+  local line = (state.lines or {})[event.y - state.flat.y + (state.first or 1)]
+  local x, place = event.x - state.flat.x + 1, nil
+  for _, one in ipairs(line and line[2] or {}) do if x >= one.from and x <= one.to then place = one end end
+  local under = place and place.under or place and place.node or {}
+  if event.kind == "press" and (event.button or "left") == "left" then
+    if state.pop then
+      if place and place.entry then place.run(self) else state.pop = nil self:redraw() end
+      return true
+    end
+    state.typing = nil
+    if under.list or under.drag ~= nil then state.held = { kind = "flat", place = place, under = under, line = event.y } return true end
+    if place and place.run then tell(self, place.run) return true end
+  elseif event.kind == "press" and event.button == "right" then
+    local node = under.list or under
+    if not (node.menu or node.tip) then return false end
+    if under.list and node.on_select and node.selected ~= under.index then choose(self, node, under.index) end
+    for _, spot in ipairs(state.spots) do
+      if spot.node == node then if node.menu then open(state, spot.id, node, { x = 0, y = 0 }) else state.tip = spot.id end end
+    end
+    self:redraw()
+    return true
+  elseif event.kind == "release" and state.held then
+    local held = state.held
+    state.held = nil
+    if held.line == event.y then
+      if held.place.run then tell(self, held.place.run) end
+    elseif held.under.list and under.list and under.id == held.under.id then move_row(self, under.list, held.under.index, under.index)
+    elseif held.under.drag ~= nil and under.on_drop then tell(self, under.on_drop, held.under.drag) end
+    return true
+  end
+  return state.held ~= nil
+end
+
+-- Gives a click, a drag or a turn of the wheel to the parts. Returns whether one took it.
 function kit.mouse(self, event)
   local state = ui_state(self)
-  if state.flat then
-    if event.kind == "wheel" then state.first = (state.first or 1) + (event.dy or 0) self:redraw() return true end
-    local line = event.kind == "press" and (state.lines or {})[event.y - state.flat.y + (state.first or 1)]
-    local x = event.x - state.flat.x + 1
-    for _, place in ipairs(line and line[2] or {}) do
-      if x >= place.from and x <= place.to then tell(self, place.run) return true end
-    end
-    return false
-  end
-  if event.kind ~= "wheel" then return kit.click(self, event) end
-  local page = ((self.cache.rexkit_pages or {}).canvas or {}).canvas
-  if not page or not event.dy or event.dy == 0 then return false end
+  if event.kind == "press" then state.tip, state.held = nil, nil end
+  if state.flat then return flat_mouse(self, state, event) end
+  local shown = (self.cache.rexkit_pages or {}).canvas or {}
+  local page, held, button = shown.canvas, state.held, event.button or "left"
+  if not page then return false end
   local x, y = (event.x - page.x + 0.5) * 8, (event.y - page.y + 0.5) * page.height / page.rows
+  if event.kind == "press" and button == "right" then
+    if state.pop then state.pop = nil self:redraw() return true end
+    local spot = spot_at(state, x, y, function(node) return node.menu or node.tip end)
+    if not spot then return false end
+    local at, area = row_at(state, x, y)
+    -- The menu of a list is about the row that was clicked.
+    if at and area.id == spot.id and spot.node.on_select and spot.node.selected ~= at then choose(self, spot.node, at) end
+    state.keyboard = false
+    if spot.node.menu then open(state, spot.id, spot.node, { x = x, y = y }) else state.tip = spot.id end
+    self:redraw()
+    return true
+  elseif event.kind == "press" and button == "left" then
+    if state.pop then return kit.click(self, event) end
+    state.typing = nil
+    local at, area = row_at(state, x, y)
+    local spot = spot_at(state, x, y, function(node) return node.drag ~= nil end)
+    if at and area.node.on_move then
+      state.held = { kind = "row", id = area.id, from = at, x = x, y = y, event = event }
+      return true
+    elseif spot then
+      state.held = { kind = "drag", id = spot.id, value = spot.node.drag, label = spot.node.drag_label or type(spot.node.drag) == "string" and spot.node.drag or "",
+        x = x, y = y, event = event }
+      return true
+    end
+    for i = #(shown.buttons or {}), 1, -1 do
+      local one = shown.buttons[i]
+      if x >= one.x and x < one.x + one.width and y >= one.y and y < one.y + one.height then
+        if one.hold then state.held = { kind = "hold", id = one.id, x = x, y = y } end
+        break
+      end
+    end
+    local took = kit.click(self, event)
+    self:redraw()
+    return took
+  elseif event.kind == "move" or event.kind == "release" then
+    if not held then return false end
+    local done = event.kind == "release"
+    held.moved = held.moved or math.abs(x - held.x) >= 8 or math.abs(y - held.y) >= page.height / page.rows
+    held.x, held.y = x, y
+    if done then state.held = nil end
+    if held.kind == "hold" then
+      for _, one in ipairs(shown.buttons or {}) do if one.id == held.id and one.hold then one.hold(self, x, y, done) break end end
+    elseif done and not held.moved then kit.click(self, held.event)
+    elseif done and held.kind == "row" then
+      for _, area in ipairs(state.areas) do
+        if area.id == held.id then
+          local to = gap_at(state, area, y)
+          move_row(self, area.node, held.from, to > held.from and to - 1 or to)
+        end
+      end
+    elseif done then
+      local to = spot_at(state, x, y, function(node, spot) return node.on_drop and spot.id ~= held.id end)
+      if to then tell(self, to.node.on_drop, held.value) end
+    end
+    self:redraw()
+    return true
+  end
+  if event.kind ~= "wheel" or not event.dy or event.dy == 0 then return false end
+  local much = (event.dy > 0 and 1 or -1) * math.max(1, math.floor(math.abs(event.dy) + 0.5))
+  if state.pop then
+    state.pop.first, state.pop.moved = state.pop.first + much, nil
+    self:redraw()
+    return true
+  end
   for _, area in ipairs(state.areas) do
     local rows = state.rows[area.id]
     if x >= area.x and x < area.x + area.width and y >= area.y and y < area.y + area.height and rows and area.count > rows.shown then
-      rows.first = rows.first + (event.dy > 0 and 1 or -1) * math.max(1, math.floor(math.abs(event.dy) + 0.5))
+      rows.first = rows.first + much
+      if rows.edit then rows.edit.first, state.typing = rows.first, state.typing ~= area.id and state.typing or nil end
       self:redraw()
       return true
     end
   end
-  if (state.most or 0) == 0 then return false end
-  state.scroll = state.scroll + event.dy * 16
+  local place = state.over or state
+  if (place.most or 0) == 0 then return state.over ~= nil end
+  place.scroll = place.scroll + event.dy * 16
   self:redraw()
   return true
 end
@@ -2999,10 +4327,328 @@ function kit.sound(self, sound)
   if os.getenv("REXKIT_SILENT") then return phone and "phone" or "computer" end
   if not command then return nil, problem end
   last_sound[sound] = now
+  if self.cache and self.cache.rexkit_refresh then
+    -- Rex stops what a block starts when its callback ends, and doesn't let it detach a program.
+    kit.work(self, { command = command, env = { REXKIT_SOUND = path }, timeout = LONGEST + 20 }, function(_, result)
+      if result.error then rex.log("warn", "RexKit can't play a sound: " .. result.error) end
+    end)
+    return phone and "phone" or "computer"
+  end
   local started, failed = rex.exec.start(command, { detach = true, env = { REXKIT_SOUND = path } })
   if not started then return nil, tostring(failed) end
   return phone and "phone" or "computer"
 end
+
+---------------------------------------------------------------------------------------------------
+-- Asking the user on any device, speaking, and listening
+
+do
+-- What `kit.prompt` and `kit.listen` wait for in a test, which `answer:TEXT` answers.
+local function wait_for_test(self, kind, done, question)
+  local all = self.cache.rexkit_asked or {}
+  self.cache.rexkit_asked = all
+  local one = { kind = kind, done = done, question = question }
+  all[#all + 1] = one
+  local function remove() for i, other in ipairs(all) do if other == one then table.remove(all, i) end end end
+  return { running = function() for _, other in ipairs(all) do if other == one then return true end end return false end, cancel = remove, stop = remove }
+end
+
+-- Asks the user a question in the Rex app on every device they have open, such as a phone. The first answer
+-- counts, and closes it on the others. `question` is a text, or a table with `title`, `items` to choose from,
+-- `multiple`, `allow_other`, `placeholder`, `value`, `confirm`, and `timeout` in seconds (300). Calls
+-- `done(self, answer, why)`: the answer is the text, or the item's `id`, or several of them. It's nil if there is none,
+-- and `why` is "cancelled", "timeout", "no_client", "unsupported", "busy" or "failed", with a sentence after it.
+-- Returns the same as `kit.work`. Not for `draw`.
+function kit.prompt(self, question, done)
+  if type(question) ~= "table" then question = { title = tostring(question) } end
+  if type(question.title) ~= "string" then error("kit.prompt needs a title", 2) end
+  if os.getenv("REXKIT_TEST") then return wait_for_test(self, "prompt", done, question) end
+  local wait = math.min(3600, question.timeout or 300)
+  local command = {
+    rex_program(), "do", "--autostart=false", "--timeout", math.ceil(wait + 30) .. "s", "--json", PROMPT,
+    "--args", rex.json.encode({ question = rex.json.encode(question) }),
+  }
+  return kit.work(self, { command = command, timeout = wait + 60 }, function(block, result)
+    local fine, reply = pcall(rex.json.decode, result.text or "")
+    if not fine or type(reply) ~= "table" then
+      local problem = result.error or "Rex didn't answer"
+      if problem:find("not found") or problem:find("no action") or problem:find("unknown") then problem = "install this block again with a later rexkit" end
+      return done(block, nil, "failed", problem)
+    end
+    local answer = reply.answer
+    if answer == rex.json.null then answer = nil end
+    done(block, answer, answer == nil and (reply.why or "failed") or nil, reply.detail)
+  end)
+end
+
+local SAY_MAC = [[
+f=$(mktemp -t rexkit) || exit 1
+trap 'rm -f "$f" "$f.aiff"' EXIT
+trap 'exit 143' TERM INT
+printf %s "$REXKIT_TEXT" | /usr/bin/say ${1:+-v "$1"} ${2:+-r "$2"} -o "$f.aiff" -f - || exit 1
+if [ -n "$3" ]; then /usr/bin/osascript -l JavaScript -e "$4" "$f.aiff" "$3" 3600 & else /usr/bin/afplay "$f.aiff" & fi
+wait $!]]
+local SAY_LINUX = [[
+if ! command -v espeak-ng >/dev/null; then
+  command -v spd-say >/dev/null || { echo "this needs espeak-ng or spd-say" >&2; exit 1; }
+  exec spd-say --wait -- "$REXKIT_TEXT"
+fi
+f=$(mktemp) || exit 1
+trap 'rm -f "$f"' EXIT
+trap 'exit 143' TERM INT
+printf %s "$REXKIT_TEXT" | espeak-ng ${1:+-v "$1"} ${2:+-s "$2"} --stdin -w "$f" || exit 1
+for one in pw-play paplay aplay; do
+  if command -v $one >/dev/null; then $one "$f" & wait $!; exit; fi
+done
+echo "this needs pw-play, paplay or aplay" >&2; exit 1]]
+local SAY_WINDOWS = "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+  .. "if ($env:REXKIT_VOICE) { $s.SelectVoice($env:REXKIT_VOICE) }; if ($env:REXKIT_RATE) { $s.Rate = [math]::Max(-10, [math]::Min(10, [int](([double]$env:REXKIT_RATE - 180) / 20))) }; "
+  .. "$s.Speak($env:REXKIT_TEXT)"
+
+-- Says a text aloud, on a phone that listens through Rex, or else on the computer that the block runs on. A new text
+-- ends the one before. `options` can have `voice`, `rate` in words a minute, and `done(self, err)`, called at the end.
+-- Returns the same as `kit.work`, with `where`, "phone" or "computer". Or nil and why it's silent: `rexkit sound off`
+-- and the option `sound = false` count here too. Not for `draw`.
+function kit.say(self, text, options)
+  options = options or {}
+  text = tostring(text):sub(1, 20000)
+  if self.options and self.options.sound == false or rex.fs.stat(ROOT .. "/rexkit/quiet") then return nil, "sound is off" end
+  if self.cache.rexkit_saying then self.cache.rexkit_saying.cancel() end
+  local phone = not WINDOWS and phone_listens()
+  local job
+  local function ended(block, result)
+    if block.cache.rexkit_saying == job then block.cache.rexkit_saying = nil end
+    if options.done then options.done(block, result.error) end
+  end
+  if os.getenv("REXKIT_SILENT") then
+    local going = true
+    job = { running = function() return going end, cancel = function() going = false end }
+    self:after(0, function(block) if going then going = false ended(block, {}) end end)
+  else
+    local voice, rate = tostring(options.voice or ""), options.rate and tostring(math.floor(options.rate)) or ""
+    local command
+    if WINDOWS then command = { "powershell", "-NoProfile", "-NonInteractive", "-Command", SAY_WINDOWS }
+    elseif rex.fs.stat("/usr/bin/say") then command = { "/bin/sh", "-c", SAY_MAC, "rexkit", voice, rate, phone and PHONE or "", PLAY_ON_PHONE }
+    else command = { "/bin/sh", "-c", SAY_LINUX, "rexkit", voice, rate } end
+    job = kit.work(self, { command = command, env = { REXKIT_TEXT = text, REXKIT_VOICE = voice, REXKIT_RATE = rate } }, ended)
+  end
+  job.where = phone and "phone" or "computer"
+  self.cache.rexkit_saying = job
+  return job
+end
+
+-- Listens and writes down what it hears, with Apple's own model, on this Mac: nothing is sent anywhere. It's built
+-- once, because only Swift can use that. A line that starts with ~ is what it has so far, and = is the end.
+local HEAR = [=[
+import AVFoundation
+import CoreAudio
+import Foundation
+import Speech
+
+func fail(_ text: String) -> Never {
+  FileHandle.standardError.write(Data((text + "\n").utf8))
+  exit(2)
+}
+func tell(_ mark: String, _ text: String) {
+  let line = text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+  FileHandle.standardOutput.write(Data((mark + line + "\n").utf8))
+}
+
+func device(_ uid: String) -> AudioDeviceID? {
+  var id = AudioDeviceID(0)
+  var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+  var name = uid as CFString
+  var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslateUIDToDevice,
+    mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+  let status = withUnsafeMutablePointer(to: &name) {
+    AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, UInt32(MemoryLayout<CFString>.size), $0, &size, &id)
+  }
+  return status == noErr && id != 0 ? id : nil
+}
+
+final class Turn: @unchecked Sendable {
+  private let lock = NSLock()
+  private var last = Date(), spoke = false, over = false
+  func heard() { lock.withLock { last = Date(); spoke = true } }
+  func quiet() -> (seconds: Double, spoke: Bool) { lock.withLock { (Date().timeIntervalSince(last), spoke) } }
+  func end() -> Bool { lock.withLock { defer { over = true }; return !over } }
+}
+
+@available(macOS 26, *)
+func hear(_ o: [String: String]) async throws {
+  let wanted = Locale(identifier: o["language"] ?? Locale.current.identifier)
+  guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: wanted) else { fail("macOS can't write down this language: \(wanted.identifier)") }
+  let writer = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])
+  if let load = try await AssetInventory.assetInstallationRequest(supporting: [writer]) { try await load.downloadAndInstall() }
+  let analyzer = SpeechAnalyzer(modules: [writer])
+  let turn = Turn()
+  let results = Task { () -> String in
+    var whole = ""
+    for try await result in writer.results {
+      let text = String(result.text.characters)
+      if !text.trimmingCharacters(in: .whitespaces).isEmpty { turn.heard() }
+      if result.isFinal { whole += text }
+      tell("~", result.isFinal ? whole : whole + text)
+    }
+    return whole
+  }
+  if let path = o["file"] {
+    if let end = try await analyzer.analyzeSequence(from: AVAudioFile(forReading: URL(fileURLWithPath: path))) { try await analyzer.finalizeAndFinish(through: end) }
+    else { await analyzer.cancelAndFinishNow() }
+    tell("=", try await results.value)
+    return
+  }
+  guard await AVCaptureDevice.requestAccess(for: .audio) else { fail("allow Rex to use the microphone in System Settings > Privacy & Security > Microphone") }
+  let engine = AVAudioEngine()
+  if let uid = o["device"] {
+    guard var id = device(uid), let unit = engine.inputNode.audioUnit else { fail("Rex Microphone isn't installed. See: rex microphone status") }
+    guard AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id, UInt32(MemoryLayout<AudioDeviceID>.size)) == noErr
+    else { fail("macOS can't record from Rex Microphone") }
+  }
+  let from = engine.inputNode.outputFormat(forBus: 0)
+  guard from.sampleRate > 0, let to = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [writer]), let converter = AVAudioConverter(from: from, to: to)
+  else { fail("there is no microphone") }
+  let (stream, feed) = AsyncStream<AnalyzerInput>.makeStream()
+  engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: from) { buffer, _ in
+    let room = AVAudioFrameCount(Double(buffer.frameLength) * to.sampleRate / from.sampleRate) + 64
+    guard let out = AVAudioPCMBuffer(pcmFormat: to, frameCapacity: room) else { return }
+    var given = false
+    converter.convert(to: out, error: nil) { _, status in
+      status.pointee = given ? .noDataNow : .haveData
+      defer { given = true }
+      return given ? nil : buffer
+    }
+    if out.frameLength > 0 { feed.yield(AnalyzerInput(buffer: out)) }
+  }
+  engine.prepare()
+  try engine.start()
+  tell("~", "")
+  try await analyzer.start(inputSequence: stream)
+  let silence = Double(o["silence"] ?? "") ?? 1.5, limit = Double(o["timeout"] ?? "") ?? 60
+  let began = Date()
+  while true {
+    try await Task.sleep(for: .milliseconds(100))
+    let now = turn.quiet()
+    if now.spoke && now.seconds > silence || !now.spoke && now.seconds > max(8, silence) || Date().timeIntervalSince(began) > limit { break }
+    if let stop = o["stop"], FileManager.default.fileExists(atPath: stop) { break }
+  }
+  engine.inputNode.removeTap(onBus: 0)
+  engine.stop()
+  feed.finish()
+  try await analyzer.finalizeAndFinishThroughEndOfInput()
+  tell("=", try await results.value)
+}
+
+@main struct Hear {
+  static func main() async {
+    var o: [String: String] = [:]
+    var at = 1
+    while at + 1 < CommandLine.arguments.count { o[CommandLine.arguments[at]] = CommandLine.arguments[at + 1]; at += 2 }
+    guard #available(macOS 26, *) else { fail("listening needs macOS 26 or later") }
+    do { try await hear(o) } catch { fail(error.localizedDescription) }
+  }
+}
+]=]
+local HEAR_MAC = [[
+root=$1 name=$2; shift 2
+program=$root/$name
+if [ ! -x "$program" ]; then
+  [ "$(/usr/bin/sw_vers -productVersion | /usr/bin/cut -d. -f1)" -ge 26 ] || { echo "listening needs macOS 26 or later" >&2; exit 2; }
+  /usr/bin/xcode-select -p >/dev/null 2>&1 || { echo "listening needs Apple's command line tools: xcode-select --install" >&2; exit 2; }
+  mkdir -p "$root" && dir=$(mktemp -d "$root/hear.XXXXXX") || exit 2
+  trap 'rm -rf "$dir"' EXIT
+  printf %s "$REXKIT_HEAR" > "$dir/hear.swift"
+  /usr/bin/xcrun swiftc -parse-as-library -O "$dir/hear.swift" -o "$dir/hear" > "$dir/log" 2>&1 || { /usr/bin/grep -m1 error "$dir/log" >&2; exit 2; }
+  mv -f "$dir/hear" "$program"
+  rm -rf "$dir"
+fi
+exec "$program" "$@"]]
+-- With a program of the user's own, `rexkit/listen`, which gets the path of a WAV file and prints the text.
+local HEAR_LINUX = [[
+listen=$1 file=$2 stop=$3 limit=$4 language=$5
+[ -x "$listen" ] || { echo "listening needs a program that writes down speech at $listen. See RexKit's docs on voice" >&2; exit 2; }
+if [ -z "$file" ]; then
+  dir=$(mktemp -d) || exit 2
+  trap 'rm -rf "$dir"' EXIT
+  file=$dir/heard.wav
+  if command -v pw-record >/dev/null; then pw-record --rate 16000 --channels 1 --format s16 "$file" & 
+  elif command -v parecord >/dev/null; then parecord --rate=16000 --channels=1 --format=s16le --file-format=wav "$file" &
+  elif command -v arecord >/dev/null; then arecord -q -f S16_LE -r 16000 -c 1 "$file" &
+  else echo "listening needs pw-record, parecord or arecord" >&2; exit 2; fi
+  recorder=$!
+  trap 'kill $recorder 2>/dev/null; rm -rf "$dir"' EXIT
+  trap 'exit 143' TERM INT
+  echo "~"
+  ticks=0
+  while [ "$ticks" -lt "$((limit * 5))" ] && [ ! -e "$stop" ] && kill -0 $recorder 2>/dev/null; do sleep 0.2; ticks=$((ticks + 1)); done
+  kill -INT $recorder 2>/dev/null; wait $recorder 2>/dev/null
+fi
+text=$(REXKIT_LANGUAGE=$language "$listen" "$file") || exit 2
+printf '=%s\n' "$(printf %s "$text" | tr '\n' ' ')"]]
+
+-- Whether a phone, or another device, is ready to be the microphone of this computer.
+local MICROPHONE = "com.superlogical.rex.microphone"
+local function phone_talks()
+  local sessions = rex.call("session.list", {})
+  for _, session in ipairs(sessions and sessions.sessions or {}) do
+    local listed = rex.call("session.list_blocks", { session_id = session.session_id })
+    for _, block in ipairs(listed and listed.blocks or {}) do
+      if block.flavor == "com.superlogical.audio.microphone" then
+        local reply = rex.call("block.method", { session_id = session.session_id, block_id = block.block_id, method = "status", args = {} })
+        local status = reply and (reply.result or reply) or {}
+        if status.ready and type(status.source) == "table" and status.source.client_id then return true end
+      end
+    end
+  end
+  return false
+end
+
+-- Listens until the user stops talking, and calls `done(self, text, err)` with what they said. `options` can have
+-- `language`, such as "en-US", `silence`, the seconds of it that end the turn (1.5), `timeout` (60), `from`, "phone" or
+-- "computer", `file` in place of a microphone, and `progress(self, text)` for what it has so far. The first call for
+-- `progress` has an empty text: now it listens. Returns the same as `kit.work`, with `stop()`, which ends the turn and
+-- keeps what was said, and `from`. Not for `draw`.
+function kit.listen(self, options, done)
+  options = options or {}
+  if os.getenv("REXKIT_TEST") then return wait_for_test(self, "listen", done, options) end
+  local stop, limit = os.tmpname(), math.max(1, math.min(600, options.timeout or 60))
+  os.remove(stop)
+  local from = options.from or not WINDOWS and phone_talks() and "phone" or "computer"
+  local command, env
+  if WINDOWS then command = { "cmd", "/c", "echo listening doesn't work on Windows yet>&2 & exit 2" }
+  elseif rex.fs.stat("/usr/bin/say") then
+    local sum = 0
+    for i = 1, #HEAR do sum = (sum * 31 + HEAR:byte(i)) % 4294967291 end
+    command, env = { "/bin/sh", "-c", HEAR_MAC, "rexkit", ROOT .. "/rexkit/bin", string.format("hear-%08x", sum), "stop", stop, "timeout", tostring(limit) }, { REXKIT_HEAR = HEAR }
+    local function add(name, value) if value then command[#command + 1], command[#command + 2] = name, tostring(value) end end
+    add("language", options.language)
+    add("silence", options.silence)
+    add("file", options.file)
+    add("device", from == "phone" and MICROPHONE)
+  else
+    command = { "/bin/sh", "-c", HEAR_LINUX, "rexkit", ROOT .. "/rexkit/listen", options.file or "", stop, tostring(math.ceil(limit)), options.language or "" }
+  end
+  local job = kit.work(self, {
+    command = command, env = env, timeout = limit + 180,
+    progress = function(block, text)
+      local now
+      for line in text:gmatch("[^\n]+") do now = line:match("^~(.*)$") or now end
+      if now and options.progress then options.progress(block, now) end
+    end,
+  }, function(block, result)
+    os.remove(stop)
+    local text = ("\n" .. (result.text or "")):match("\n=([^\n]*)")
+    if done then done(block, text and text ~= "" and text or nil, not text and (result.error or "it stopped") or text == "" and "nobody said anything" or nil) end
+  end)
+  job.from = from
+  job.stop = function()
+    local file = io.open(stop, "wb")
+    if file then file:close() end
+  end
+  return job
+end
+end
+
 
 -- What an agent's terminal shows now, as text.
 function kit.screen(agent)
@@ -3044,6 +4690,15 @@ function kit.reply(agent, text)
   return nil, err
 end
 
+-- Whether a block's file has a part that is typed in.
+local function has_typing(source)
+  local path = source:gsub("^@", "")
+  local file = io.open(ROOT .. "/" .. path, "rb") or io.open(path, "rb")
+  local text = file and file:read("*a") or ""
+  if file then file:close() end
+  return (text:find("ui%.textarea%f[^%w_]") or text:find("ui%.terminal%f[^%w_]")) ~= nil
+end
+
 -- Declares a block, like `rex.block_type`, with these fields too:
 --   live     What feeds it: a table of sources, or a function(self) that returns one.
 --   on_live  function(self, key, data), called with what they say.
@@ -3061,6 +4716,8 @@ end
 --   on_settings  function(self, settings), called after a change.
 --   version, upgrade  The number of the format of `self.state`, and how to get there from the one before:
 --            { [2] = function(state) ... return state end }. Data from before `version` was there has version 1.
+--   types    true if the user types in a part, `ui.textarea` or `ui.terminal`: the block's own keys then wait until
+--            they leave it. The kit sees this itself if the parts are in the same file.
 --   requires_runtime  true if it's no use without the runtime. `rexkit` then installs that too.
 function kit.block(spec)
   local block, methods = {}, {}
@@ -3068,7 +4725,9 @@ function kit.block(spec)
   for key, value in pairs(spec.methods or {}) do methods[key] = value end
   block.methods, block.live, block.on_live, block.accepts = methods, nil, nil, nil
   block.requires_runtime, block.opens, block.drops, block.on_open, block.drags = nil, nil, nil, nil, nil
-  block.ui, block.settings, block.on_settings, block.version, block.upgrade = nil, nil, nil, nil, nil
+  block.ui, block.settings, block.on_settings, block.version, block.upgrade, block.types = nil, nil, nil, nil, nil, nil
+  local types, by_key = spec.types, {}
+  if types == nil and spec.ui then types = has_typing(debug.getinfo(2, "S").source) end
 
   -- The timer runs while there is something to look after.
   local function begin(self)
@@ -3124,8 +4783,23 @@ function kit.block(spec)
       if (spec.ui or self.cache.rexkit_setting) and kit.mouse(self, event) or self.cache.rexkit_setting then return end
       if mouse then return mouse(self, event) end
     end
+    local paste = on.paste
+    function on.paste(self, event)
+      if (spec.ui or self.cache.rexkit_setting) and kit.paste(self, event) or self.cache.rexkit_setting then return end
+      if paste then return paste(self, event) end
+    end
     block.on = on
     function block.key(self, event)
+      -- While something is typed, no key does anything else. Rex would give those of a method away first.
+      if types then
+        local state = ui_state(self)
+        if (state.typing or state.pop) and kit.press(self, event) then return end
+        local method = by_key[event.key]
+        if method and (not self.cache.rexkit_setting or method == methods.settings) then
+          method.run(self, {})
+          return self:redraw()
+        end
+      end
       if self.cache.rexkit_setting and (event.key == "esc" or event.key == "escape") then
         self.cache.rexkit_setting = nil
         self:redraw()
@@ -3157,7 +4831,44 @@ function kit.block(spec)
       end,
     }
   end
+  if types then
+    for name, method in pairs(methods) do
+      if type(method) == "table" and method.keys then
+        local mine = {}
+        for key, value in pairs(method) do mine[key] = value end
+        mine.keys, methods[name] = nil, mine
+        for _, key in ipairs(type(method.keys) == "table" and method.keys or { method.keys }) do by_key[key] = mine end
+      end
+    end
+  end
   if os.getenv("REXKIT_TEST") then
+    methods.rexkit_answer = {
+      description = "Answer a question of the block, in a test.",
+      args = { text = "string" },
+      run = function(self, args)
+        local one = table.remove(self.cache.rexkit_asked or {}, 1)
+        if not one then error("the block doesn't ask or listen now", 0) end
+        local answer, items = args.text, one.question.items
+        if one.done and answer == "" then one.done(self, nil, one.kind == "prompt" and "cancelled" or "nobody said anything")
+        elseif one.done then
+          for _, item in ipairs(items or {}) do if type(item) == "table" and item.title == answer then answer = item.id end end
+          one.done(self, one.question.multiple and { answer } or answer)
+        end
+        self:redraw()
+      end,
+    }
+    methods.rexkit_press = {
+      description = "Press the part that says a text, in a test.",
+      args = { text = "string" },
+      run = function(self, args)
+        for _, line in ipairs((self.cache.rexkit_ui or {}).lines or {}) do
+          for _, place in ipairs(line[2]) do
+            if place.run and (place.text or line[1]):find(args.text, 1, true) then return tell(self, place.run) end
+          end
+        end
+        error("no part that can be pressed says " .. args.text, 0)
+      end,
+    }
     methods.rexkit_sample = {
       description = "Take a sample of live data, in a test.",
       args = { key = "string", data = "string" },
