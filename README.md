@@ -56,6 +56,14 @@ Review and Chat work together: press `a` on a line in Review, and it waits in Ch
 
 These recordings use a sample agent with a made-up answer. To record them again, run `demo/blocks.sh` with `chat`, `review` or `together`, or `demo/agents.sh`. The one of Player is put together from the pictures that the block draws.
 
+## Made by others
+
+These live in their own repositories.
+
+| Block | What it does | Install |
+| --- | --- | --- |
+| [Jukebox](https://github.com/jadendc/jukebox) | A Spotify client in a pane: playback, search, your library, lyrics and themes. Needs Spotify Premium and your own Spotify developer app. Written in Rust, and tested on Windows | `cargo install --locked --git https://github.com/jadendc/jukebox && rexkit-jukebox setup` |
+
 ## What to look at
 
 | To see how to | Read |
